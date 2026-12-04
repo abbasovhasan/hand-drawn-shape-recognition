@@ -1,0 +1,177 @@
+{
+  "kind": "preview",
+  "dataset_id": "ef7184df3496b3904f33658a5b734ef62eedb83b93dba9562681133f9181536e",
+  "weights": {
+    "real_only/42": "208c8bd254dd1207502d290ab2fa6c4f8183ff6bf78a3baa47ad4bc6b2df0257",
+    "augmented/42": "8b2d20347d80bd2d9a0c7c33d17f008222da8cd255919c9ac03ea263e8c3c6db"
+  },
+  "labels": [
+    "circle",
+    "square",
+    "triangle",
+    "plus"
+  ],
+  "split_counts": {
+    "train": {
+      "circle": 56,
+      "square": 56,
+      "triangle": 56,
+      "plus": 56
+    },
+    "val": {
+      "circle": 12,
+      "square": 12,
+      "triangle": 12,
+      "plus": 12
+    },
+    "test": {
+      "circle": 12,
+      "square": 12,
+      "triangle": 12,
+      "plus": 12
+    }
+  },
+  "test_size": 48,
+  "by_seed": {
+    "42": {
+      "real_only": {
+        "accuracy": 0.9791666666666666,
+        "macro_f1": 0.9791304347826086,
+        "per_class": {
+          "circle": {
+            "precision": 1.0,
+            "recall": 0.9166666666666666,
+            "f1": 0.9565217391304348,
+            "support": 12
+          },
+          "square": {
+            "precision": 0.9230769230769231,
+            "recall": 1.0,
+            "f1": 0.96,
+            "support": 12
+          },
+          "triangle": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "support": 12
+          },
+          "plus": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "support": 12
+          }
+        },
+        "confusion": [
+          [
+            11,
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            12,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            12,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            12
+          ]
+        ]
+      },
+      "augmented": {
+        "accuracy": 1.0,
+        "macro_f1": 1.0,
+        "per_class": {
+          "circle": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "support": 12
+          },
+          "square": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "support": 12
+          },
+          "triangle": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "support": 12
+          },
+          "plus": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "support": 12
+          }
+        },
+        "confusion": [
+          [
+            12,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            12,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            12,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            12
+          ]
+        ]
+      }
+    }
+  },
+  "paired": {
+    "42": {
+      "fixed": 1,
+      "regressed": 0,
+      "both_correct": 47,
+      "both_wrong": 0
+    }
+  },
+  "augmentation": {
+    "per_class": 56,
+    "count": 224,
+    "kind": "preview",
+    "selection": "preview contrast screen"
+  },
+  "demo_seed": 42,
+  "evaluation_label": "Procedural preview fixture test",
+  "mean": {
+    "real_only": {
+      "accuracy": 0.9791666666666666,
+      "macro_f1": 0.9791304347826086
+    },
+    "augmented": {
+      "accuracy": 1.0,
+      "macro_f1": 1.0
+    }
+  }
+}

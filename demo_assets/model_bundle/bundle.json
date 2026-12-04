@@ -1,0 +1,63 @@
+{
+  "kind": "preview",
+  "preprocess_version": 1,
+  "labels": [
+    "circle",
+    "square",
+    "triangle",
+    "plus"
+  ],
+  "models": {
+    "real_only": {
+      "file": "real_only.onnx",
+      "sha256": "b9f9e332e707c6b0cacaba02d5cfdf841a813ab7bfd349d298a29efcf3cd1579"
+    },
+    "augmented": {
+      "file": "augmented.onnx",
+      "sha256": "9375e940f0381aad8f40f47df79282e36cb56caf23a817fa070a98470fccc45b"
+    }
+  },
+  "gallery": {
+    "circle": [
+      "gallery/circle/circle-002.png",
+      "gallery/circle/circle-011.png",
+      "gallery/circle/circle-021.png",
+      "gallery/circle/circle-030.png",
+      "gallery/circle/circle-045.png",
+      "gallery/circle/circle-055.png",
+      "gallery/circle/circle-067.png",
+      "gallery/circle/circle-076.png"
+    ],
+    "square": [
+      "gallery/square/square-001.png",
+      "gallery/square/square-008.png",
+      "gallery/square/square-016.png",
+      "gallery/square/square-024.png",
+      "gallery/square/square-034.png",
+      "gallery/square/square-042.png",
+      "gallery/square/square-052.png",
+      "gallery/square/square-060.png"
+    ],
+    "triangle": [
+      "gallery/triangle/triangle-001.png",
+      "gallery/triangle/triangle-008.png",
+      "gallery/triangle/triangle-016.png",
+      "gallery/triangle/triangle-025.png",
+      "gallery/triangle/triangle-035.png",
+      "gallery/triangle/triangle-045.png",
+      "gallery/triangle/triangle-054.png",
+      "gallery/triangle/triangle-063.png"
+    ],
+    "plus": [
+      "gallery/plus/plus-001.png",
+      "gallery/plus/plus-008.png",
+      "gallery/plus/plus-021.png",
+      "gallery/plus/plus-038.png",
+      "gallery/plus/plus-054.png",
+      "gallery/plus/plus-066.png",
+      "gallery/plus/plus-077.png",
+      "gallery/plus/plus-094.png"
+    ]
+  },
+  "seed": 42
+}
