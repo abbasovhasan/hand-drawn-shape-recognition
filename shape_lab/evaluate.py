@@ -191,8 +191,11 @@ def evaluate(data: Path, run: Path, info: dict, spec: dict, manifest: list[dict]
         "kind": info["kind"], "dataset_id": info["id"], "weights": weights, "labels": LABELS,
         "split_counts": info["counts"], "test_size": len(rows), "by_seed": by_seed, "paired": paired,
         "augmentation": read_json(run / "augmentation.json"), "demo_seed": spec["seeds"][0],
-        "evaluation_label": ("Procedural preview fixture test" if info["kind"] == "preview"
-                             else "Held-out real photo test"),
+        "evaluation_label": {
+            "preview": "Procedural preview fixture test",
+            "grid-pilot": "Pilot test on held-out grid sheets",
+            "course": "Held-out real photo test",
+        }[info["kind"]],
         "mean": {arm: {key: float(np.mean([m[arm][key] for m in by_seed.values()]))
                        for key in ("accuracy", "macro_f1")} for arm in ARMS},
     }

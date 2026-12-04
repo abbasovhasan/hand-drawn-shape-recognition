@@ -257,6 +257,8 @@ def main() -> None:
         return
     if models.metadata["kind"] == "preview":
         st.info("Development preview. These models use procedural practice sketches. The course photo evaluation is pending.")
+    if models.metadata["kind"] == "grid-pilot":
+        st.info("Photo pilot. The models use crops from single-session grid photographs. Course photo eligibility is pending.")
     if "pending_gallery" in st.session_state:
         st.session_state.section = "Generated gallery"
         st.session_state.gallery_class = st.session_state.pop("pending_gallery")

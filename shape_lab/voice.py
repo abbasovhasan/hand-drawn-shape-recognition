@@ -25,6 +25,10 @@ for label, plural in zip(LABELS, ("circles", "squares", "triangles", "plus signs
         COMMANDS[f"show {wording}"] = ("gallery", label)
         COMMANDS[f"show me {wording}"] = ("gallery", label)
 
+# Short command variants observed in speech playback checks.
+for wording in ("show dry angles", "so triangle", "so triangles", "show triangle gallery"):
+    COMMANDS[wording] = ("gallery", "triangle")
+
 
 def parse_command(text: str) -> tuple[str, str | None] | None:
     normalized = re.sub(r"[^a-z]+", " ", text.lower()).strip().replace("analyse", "analyze")

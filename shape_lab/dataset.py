@@ -55,14 +55,15 @@ def file_digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def validate_groups(rows: list[dict]) -> None:
+def validate_groups(rows: list[dict], *, by_session: bool = True) -> None:
     ownership = {}
     seen_drawings = set()
     seen_photos = set()
     for row in rows:
         if row["label"] not in LABELS or row["split"] not in SPLITS:
             raise ValueError(f"Unknown class or split in {row['source']}")
-        for key in ("session", "sheet"):
+        keys = ("session", "sheet") if by_session else ("sheet",)
+        for key in keys:
             group = (key, row[key])
             original_split = ownership.setdefault(group, row["split"])
             if original_split != row["split"]:
@@ -78,7 +79,7 @@ def split_counts(rows: list[dict]) -> dict:
     return {split: {label: counts[split, label] for label in LABELS} for split in SPLITS}
 
 
-def find_originals(root: Path) -> list[dict]:
+def find_originals(root: Path, *, by_session: bool = True) -> list[dict]:
     originals = root / "originals"
     rows = []
     for path in sorted(originals.rglob("*")):
@@ -98,7 +99,7 @@ def find_originals(root: Path) -> list[dict]:
             "sheet": sheet.casefold(), "source": source, "source_sha256": file_digest(path),
             "image": f"crops/{split}/{label}/{image_id}.png", "image_sha256": "",
         })
-    validate_groups(rows)
+    validate_groups(rows, by_session=by_session)
     return rows
 
 
@@ -107,7 +108,10 @@ def prepare_dataset(root: Path, kind: str, prior_captures: int) -> Path:
         raise ValueError("The previous capture count must be zero or greater.")
     if kind == "course" and (root / "procedural-preview.txt").exists():
         raise ValueError("This directory contains procedural development fixtures. Use --kind preview.")
-    rows = find_originals(root)
+    if kind == "course" and (root / "grid-pilot.json").exists():
+        raise ValueError("A grid crop is a derived pilot image. Use --kind grid-pilot.")
+    by_session = kind != "grid-pilot"
+    rows = find_originals(root, by_session=by_session)
     if not rows:
         raise ValueError("No original photos found. Place them in originals/<split>/<session>/<sheet>/<class>/.")
     if kind == "course" and len(rows) + prior_captures > 400:
@@ -143,7 +147,9 @@ def prepare_dataset(root: Path, kind: str, prior_captures: int) -> Path:
         write_csv(staging / "manifest.csv", FIELDS, rows)
         write_json(staging / "dataset.json", {
             "id": identity, "kind": kind, "preprocess_version": PREPROCESS_VERSION,
-            "originals": len(rows), "previous_captures": prior_captures, "counts": counts,
+            "images": len(rows), "counts": counts,
+            "originals": 0 if kind == "grid-pilot" else len(rows), "previous_captures": prior_captures,
+            "split_unit": "sheet and session" if by_session else "sheet",
             "manifest_sha256": file_digest(staging / "manifest.csv"),
         })
         try:
@@ -163,7 +169,7 @@ def validate_prepared(path: Path) -> tuple[dict, list[dict]]:
     if file_digest(path / "manifest.csv") != info["manifest_sha256"]:
         raise ValueError("The dataset manifest changed. Prepare a new dataset version.")
     rows = read_csv(path / "manifest.csv")
-    validate_groups(rows)
+    validate_groups(rows, by_session=info["kind"] != "grid-pilot")
     if split_counts(rows) != info["counts"]:
         raise ValueError("The manifest counts disagree with the recorded dataset metadata.")
     return info, rows
@@ -173,7 +179,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["init", "prepare"])
     parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--kind", choices=["course", "preview"], default="course")
+    parser.add_argument("--kind", choices=["course", "preview", "grid-pilot"], default="course")
     parser.add_argument("--prior-captures", type=int, default=0)
     args = parser.parse_args()
     try:

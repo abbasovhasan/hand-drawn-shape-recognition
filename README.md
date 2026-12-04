@@ -6,6 +6,8 @@ Shape Lab compares two compact CNNs on circles, squares, triangles, and plus sig
 
 ## Open the demo
 
+The [public browser preview](https://abbasovhasan.github.io/hand-drawn-shape-recognition/) runs both exported models on-device. Use the local Streamlit app for HEIC decoding and English Whisper commands.
+
 Use Python 3.12. From this directory:
 
 ```sh
@@ -52,6 +54,8 @@ Run evaluation once both arms are frozen. The results folder contains per-class 
 For classroom evaluation, open the app in a fresh environment and try a photo captured after training. Record actual authorship, capture notes, exact split counts, and observations from the error review in the report. Use only release artifacts approved for publication in a public app.
 
 ## Deploy from GitHub
+
+The Pages workflow publishes the browser preview from this branch. It packages the exported models and the local ONNX WebAssembly runtime. The website processes photographs in the browser.
 
 Streamlit Community Cloud runs `app.py` with `requirements.txt`. Choose Python 3.12 and select the repository branch containing the model bundle. Commit the public app, models, and approved examples. The `data/`, `runs/`, and `output/` directories are ignored to protect the private originals and submission files. Before the presentation, open the public link from a signed-out browser and have the localhost demo ready.
 

@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Compare two hand-drawn shape classifiers with the same image.">
+  <title>Shape Lab — Hand-drawn shape recognition</title>
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main>
+    <header class="hero">
+      <div>
+        <div class="brand">Shape Lab</div>
+        <h1>Hand-drawn shape<br>recognition</h1>
+        <p>Compare two CNNs on the same circle, square, triangle, or plus.</p>
+      </div>
+      <div class="symbols" aria-hidden="true"><span>○</span><span>□</span><span>△</span><span>+</span></div>
+    </header>
+    <p class="notice" id="package-status" role="status">Loading the project preview…</p>
+    <nav class="tabs" aria-label="Project sections">
+      <button type="button" aria-pressed="true" data-view="demo">Try a shape</button>
+      <button type="button" aria-pressed="false" data-view="gallery">Generated gallery</button>
+      <button type="button" aria-pressed="false" data-view="experiment">Experiment</button>
+    </nav>
+    <section id="demo">
+      <div class="comparison">
+        <section class="panel" aria-labelledby="input-title">
+          <h2 id="input-title">Input</h2>
+          <div class="tabs small" aria-label="Choose an input">
+            <button type="button" aria-pressed="true" data-mode="example">Example</button>
+            <button type="button" aria-pressed="false" data-mode="upload">Upload photo</button>
+            <button type="button" aria-pressed="false" data-mode="draw">Draw a shape</button>
+          </div>
+          <div id="example-input">
+            <label for="example-choice">Practice sketch</label>
+            <select id="example-choice" class="class-choice"></select>
+            <img class="original" id="example-image" alt="Selected practice sketch">
+          </div>
+          <div id="upload-input" hidden>
+            <label for="photo">Shape photo</label>
+            <input id="photo" type="file" accept=".jpg,.jpeg,.png,.heic,.heif">
+            <p class="hint">Frame one complete shape. Photos are processed in this browser.</p>
+            <img class="original" id="photo-image" alt="Your uploaded photograph" hidden>
+          </div>
+          <div id="draw-input" hidden>
+            <p class="hint">Use a mouse or finger to draw one complete shape.</p>
+            <canvas id="pad" width="360" height="360" aria-label="Drawing area"></canvas>
+            <button id="clear" class="secondary" type="button">Clear drawing</button>
+          </div>
+          <button id="analyze" class="primary" type="button" disabled>Analyze shape</button>
+        </section>
+        <section class="panel" aria-labelledby="comparison-title">
+          <h2 id="comparison-title">Model comparison</h2>
+          <p id="prediction-status" class="result-status" role="status">Waiting for both models…</p>
+          <div id="result" hidden>
+            <div class="answer-grid">
+              <div class="answer base"><span>Real only</span><strong id="base-label"></strong><span id="base-confidence"></span></div>
+              <div class="answer aug"><span>With cVAE samples</span><strong id="aug-label"></strong><span id="aug-confidence"></span></div>
+            </div>
+            <table>
+              <caption>Confidence by class</caption>
+              <thead><tr><th scope="col">Shape</th><th scope="col">Real only</th><th scope="col">With cVAE</th></tr></thead>
+              <tbody id="scores"></tbody>
+            </table>
+            <figure class="crop"><canvas id="crop" width="32" height="32" aria-label="Model crop"></canvas><figcaption>32 × 32 model crop</figcaption></figure>
+          </div>
+        </section>
+      </div>
+    </section>
+    <section id="gallery" class="panel" hidden>
+      <h2>Generated symbols</h2>
+      <p>Choose a class to inspect samples from the conditional variational autoencoder.</p>
+      <label for="gallery-choice">Shape class</label>
+      <select id="gallery-choice" class="class-choice"></select>
+      <div class="gallery-grid" id="gallery-images"></div>
+    </section>
+    <section id="experiment" class="panel" hidden>
+      <h2>Does synthetic data help?</h2>
+      <p>Compare the classifiers on the same held-out split.</p>
+      <p id="evaluation-scope" class="notice"></p>
+      <div id="metric-cards" class="answer-grid"></div>
+      <img class="chart" src="model_bundle/confusion_matrices.png" alt="Confusion matrices for the two classifiers">
+    </section>
+    <footer>
+      <a href="https://github.com/abbasovhasan/hand-drawn-shape-recognition">Project source and local Streamlit demo</a>
+    </footer>
+  </main>
+</body>
+</html>
