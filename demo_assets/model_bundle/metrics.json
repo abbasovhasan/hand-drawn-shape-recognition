@@ -1,9 +1,13 @@
 {
-  "kind": "preview",
-  "dataset_id": "ef7184df3496b3904f33658a5b734ef62eedb83b93dba9562681133f9181536e",
+  "kind": "grid-pilot",
+  "dataset_id": "0e479226e50d836489d9bb8bbdc31ee8c504620d23227444a1f619a71e34f266",
   "weights": {
-    "real_only/42": "208c8bd254dd1207502d290ab2fa6c4f8183ff6bf78a3baa47ad4bc6b2df0257",
-    "augmented/42": "8b2d20347d80bd2d9a0c7c33d17f008222da8cd255919c9ac03ea263e8c3c6db"
+    "real_only/42": "023aa239ba8cad9de805a0d74eb9fb0e135c06a1a6ee3f57a05e93f9d0cd5f9d",
+    "real_only/43": "0ede25aa7b2c10bd061059c0ef6ca67efa8b9724710f69e39e672165727da253",
+    "real_only/44": "fd5f2afbdef9bdf3dc458aadde9f27730d3d35eed00278e3893783addbe2094d",
+    "augmented/42": "6bea54ebd472986ca56003d21c292504b1389ede98218df4c5dc7a384c984218",
+    "augmented/43": "f8b16106f323e10388be10fe43dd8448fc706bc74308c0e2ac6fd31325d8c568",
+    "augmented/44": "f409af059f94a297e4cd73b27afabfe73735eb345ee1f18b495ecb8230600313"
   },
   "labels": [
     "circle",
@@ -35,19 +39,19 @@
   "by_seed": {
     "42": {
       "real_only": {
-        "accuracy": 0.9791666666666666,
-        "macro_f1": 0.9791304347826086,
+        "accuracy": 1.0,
+        "macro_f1": 1.0,
         "per_class": {
           "circle": {
             "precision": 1.0,
-            "recall": 0.9166666666666666,
-            "f1": 0.9565217391304348,
+            "recall": 1.0,
+            "f1": 1.0,
             "support": 12
           },
           "square": {
-            "precision": 0.9230769230769231,
+            "precision": 1.0,
             "recall": 1.0,
-            "f1": 0.96,
+            "f1": 1.0,
             "support": 12
           },
           "triangle": {
@@ -65,8 +69,122 @@
         },
         "confusion": [
           [
-            11,
-            1,
+            12,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            12,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            12,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            12
+          ]
+        ]
+      },
+      "augmented": {
+        "accuracy": 0.9583333333333334,
+        "macro_f1": 0.9580419580419581,
+        "per_class": {
+          "circle": {
+            "precision": 1.0,
+            "recall": 0.8333333333333334,
+            "f1": 0.9090909090909091,
+            "support": 12
+          },
+          "square": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "support": 12
+          },
+          "triangle": {
+            "precision": 0.8571428571428571,
+            "recall": 1.0,
+            "f1": 0.9230769230769231,
+            "support": 12
+          },
+          "plus": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "support": 12
+          }
+        },
+        "confusion": [
+          [
+            10,
+            0,
+            2,
+            0
+          ],
+          [
+            0,
+            12,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            12,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            12
+          ]
+        ]
+      }
+    },
+    "43": {
+      "real_only": {
+        "accuracy": 1.0,
+        "macro_f1": 1.0,
+        "per_class": {
+          "circle": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "support": 12
+          },
+          "square": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "support": 12
+          },
+          "triangle": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "support": 12
+          },
+          "plus": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "support": 12
+          }
+        },
+        "confusion": [
+          [
+            12,
+            0,
             0,
             0
           ],
@@ -146,32 +264,158 @@
           ]
         ]
       }
+    },
+    "44": {
+      "real_only": {
+        "accuracy": 0.9791666666666666,
+        "macro_f1": 0.9791304347826086,
+        "per_class": {
+          "circle": {
+            "precision": 1.0,
+            "recall": 0.9166666666666666,
+            "f1": 0.9565217391304348,
+            "support": 12
+          },
+          "square": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "support": 12
+          },
+          "triangle": {
+            "precision": 0.9230769230769231,
+            "recall": 1.0,
+            "f1": 0.96,
+            "support": 12
+          },
+          "plus": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "support": 12
+          }
+        },
+        "confusion": [
+          [
+            11,
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            12,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            12,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            12
+          ]
+        ]
+      },
+      "augmented": {
+        "accuracy": 0.9166666666666666,
+        "macro_f1": 0.9122222222222223,
+        "per_class": {
+          "circle": {
+            "precision": 1.0,
+            "recall": 0.6666666666666666,
+            "f1": 0.8,
+            "support": 12
+          },
+          "square": {
+            "precision": 0.9230769230769231,
+            "recall": 1.0,
+            "f1": 0.96,
+            "support": 12
+          },
+          "triangle": {
+            "precision": 0.8,
+            "recall": 1.0,
+            "f1": 0.8888888888888888,
+            "support": 12
+          },
+          "plus": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "support": 12
+          }
+        },
+        "confusion": [
+          [
+            8,
+            1,
+            3,
+            0
+          ],
+          [
+            0,
+            12,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            12,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            12
+          ]
+        ]
+      }
     }
   },
   "paired": {
     "42": {
-      "fixed": 1,
-      "regressed": 0,
-      "both_correct": 47,
+      "fixed": 0,
+      "regressed": 2,
+      "both_correct": 46,
       "both_wrong": 0
+    },
+    "43": {
+      "fixed": 0,
+      "regressed": 0,
+      "both_correct": 48,
+      "both_wrong": 0
+    },
+    "44": {
+      "fixed": 0,
+      "regressed": 3,
+      "both_correct": 44,
+      "both_wrong": 1
     }
   },
   "augmentation": {
     "per_class": 56,
     "count": 224,
-    "kind": "preview",
-    "selection": "preview contrast screen"
+    "kind": "grid-pilot",
+    "selection": "human visual review"
   },
   "demo_seed": 42,
-  "evaluation_label": "Procedural preview fixture test",
+  "evaluation_label": "Pilot test on held-out grid sheets",
   "mean": {
     "real_only": {
-      "accuracy": 0.9791666666666666,
-      "macro_f1": 0.9791304347826086
+      "accuracy": 0.9930555555555555,
+      "macro_f1": 0.9930434782608696
     },
     "augmented": {
-      "accuracy": 1.0,
-      "macro_f1": 1.0
+      "accuracy": 0.9583333333333334,
+      "macro_f1": 0.9567547267547267
     }
   }
 }

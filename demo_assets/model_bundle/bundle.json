@@ -1,5 +1,5 @@
 {
-  "kind": "preview",
+  "kind": "grid-pilot",
   "preprocess_version": 1,
   "labels": [
     "circle",
@@ -10,23 +10,23 @@
   "models": {
     "real_only": {
       "file": "real_only.onnx",
-      "sha256": "b9f9e332e707c6b0cacaba02d5cfdf841a813ab7bfd349d298a29efcf3cd1579"
+      "sha256": "347660e046075f7ecbfa0cdaba0d8142627dbc50cca425248f5f9e5deb957c24"
     },
     "augmented": {
       "file": "augmented.onnx",
-      "sha256": "9375e940f0381aad8f40f47df79282e36cb56caf23a817fa070a98470fccc45b"
+      "sha256": "cb7e1c3390148d2f1ddeded8599d3e239b6c7308bd6d9cb6dd99ae88208dff72"
     }
   },
   "gallery": {
     "circle": [
       "gallery/circle/circle-002.png",
-      "gallery/circle/circle-011.png",
-      "gallery/circle/circle-021.png",
-      "gallery/circle/circle-030.png",
-      "gallery/circle/circle-045.png",
-      "gallery/circle/circle-055.png",
-      "gallery/circle/circle-067.png",
-      "gallery/circle/circle-076.png"
+      "gallery/circle/circle-010.png",
+      "gallery/circle/circle-018.png",
+      "gallery/circle/circle-027.png",
+      "gallery/circle/circle-038.png",
+      "gallery/circle/circle-046.png",
+      "gallery/circle/circle-056.png",
+      "gallery/circle/circle-066.png"
     ],
     "square": [
       "gallery/square/square-001.png",
@@ -35,28 +35,28 @@
       "gallery/square/square-024.png",
       "gallery/square/square-034.png",
       "gallery/square/square-042.png",
-      "gallery/square/square-052.png",
-      "gallery/square/square-060.png"
+      "gallery/square/square-053.png",
+      "gallery/square/square-064.png"
     ],
     "triangle": [
       "gallery/triangle/triangle-001.png",
-      "gallery/triangle/triangle-008.png",
-      "gallery/triangle/triangle-016.png",
-      "gallery/triangle/triangle-025.png",
-      "gallery/triangle/triangle-035.png",
-      "gallery/triangle/triangle-045.png",
-      "gallery/triangle/triangle-054.png",
-      "gallery/triangle/triangle-063.png"
+      "gallery/triangle/triangle-012.png",
+      "gallery/triangle/triangle-022.png",
+      "gallery/triangle/triangle-034.png",
+      "gallery/triangle/triangle-044.png",
+      "gallery/triangle/triangle-056.png",
+      "gallery/triangle/triangle-066.png",
+      "gallery/triangle/triangle-081.png"
     ],
     "plus": [
       "gallery/plus/plus-001.png",
       "gallery/plus/plus-008.png",
-      "gallery/plus/plus-021.png",
-      "gallery/plus/plus-038.png",
-      "gallery/plus/plus-054.png",
-      "gallery/plus/plus-066.png",
-      "gallery/plus/plus-077.png",
-      "gallery/plus/plus-094.png"
+      "gallery/plus/plus-019.png",
+      "gallery/plus/plus-031.png",
+      "gallery/plus/plus-042.png",
+      "gallery/plus/plus-055.png",
+      "gallery/plus/plus-068.png",
+      "gallery/plus/plus-079.png"
     ]
   },
   "seed": 42

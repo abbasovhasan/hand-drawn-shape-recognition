@@ -377,9 +377,12 @@ async function start() {
         executionProviders: ["wasm"],
       }))),
     ]);
-    $("package-status").textContent = bundle.kind === "course"
-      ? "Course models trained on photographed drawings. Inference runs in this browser."
-      : "Development preview. The public models use procedural sketches. Course photo evaluation is pending.";
+    const descriptions = {
+      course: "Course models trained on photographed drawings.",
+      "grid-pilot": "Photo pilot. The models use crops from grid photographs in one camera session.",
+      preview: "Development preview. The models use procedural practice sketches.",
+    };
+    $("package-status").textContent = descriptions[bundle.kind] + " Photos you select are processed in this browser.";
     $("analyze").disabled = false;
     refreshGallery();
     renderMetrics(await readJson("model_bundle/metrics.json"));

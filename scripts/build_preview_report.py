@@ -1,4 +1,4 @@
-"""Render the five-page project report draft from verified preview results."""
+"""Render the five-page project report draft from verified pilot results."""
 
 from __future__ import annotations
 
@@ -35,8 +35,9 @@ class Report:
         self.doc.setTitle("Hand-drawn shape recognition - Project report draft")
         self.doc.setAuthor("Shape Recognition Project")
         self.metrics = json.loads((run / "results" / "metrics.json").read_text(encoding="utf-8"))
-        if self.metrics["kind"] != "preview":
-            raise ValueError("This report writer expects the development preview metrics.")
+        if self.metrics["kind"] not in {"preview", "grid-pilot"}:
+            raise ValueError("This draft reporter expects a grid-crop pilot or engineering preview.")
+        self.pilot = self.metrics["kind"] == "grid-pilot"
         self.seed = str(self.metrics["demo_seed"])
         self.page = 0
         self.y = HEIGHT - MARGIN
@@ -110,11 +111,15 @@ class Report:
             "Does training with class-conditioned synthetic images improve the recognition of unseen, "
             "group-photographed circles, squares, triangles, and plus signs?"
         )
-        self.paragraph(
-            "<b>Current evidence.</b> The implemented workflow completed a development run on 320 "
-            "programmatically drawn practice sketches. Both models ran in the Streamlit demo. "
-            "The course comparison awaits the group's one-symbol photographs.", tone=MUTED, gap=17,
+        evidence = (
+            "The pilot uses 320 single-symbol crops from 24 physical sheets. Both classifiers evaluated "
+            "the same 48 crops from held-out sheets. The course comparison needs eligible photographs "
+            "or instructor approval to use grid crops."
+            if self.pilot else
+            "The development run uses 320 procedural practice sketches. Both classifiers ran in the "
+            "Streamlit demo. The course comparison awaits the group's one-symbol photographs."
         )
+        self.paragraph("<b>Current evidence.</b> " + evidence, tone=MUTED, gap=17)
         for i, name in enumerate(("circle", "square", "triangle", "plus")):
             x = MARGIN + i * 129
             self.doc.drawImage(str(ROOT / "demo_assets" / "examples" / f"{name}.png"), x, self.y - 113, 113, 113)
@@ -124,9 +129,9 @@ class Report:
         self.y -= 152
         self.heading("Study design")
         self.paragraph(
-            "A shared preprocessing function extracts a square crop for the generator, both classifiers, and "
-            "the website. The models use the same architecture and training budget. The planned comparison "
-            "holds the validation and test photos fixed across both runs."
+            "A shared preprocessing function extracts a square crop for the generator, both classifiers, "
+            "and the Streamlit app. The models use the same architecture and training budget. "
+            "The validation and test splits serve both runs."
         )
         self.heading("Delivery")
         self.paragraph(
@@ -142,7 +147,7 @@ class Report:
             "One drawing per photograph",
             "The 58 uploaded photos show grids of shapes. The group can reuse the drawings in individual close-ups.",
         )
-        self.heading("Planned course split")
+        self.heading("Pilot split and course collection target" if self.pilot else "Planned course split")
         self.table([["Split", "Circle", "Square", "Triangle", "Plus", "Total"],
                     ["Train", "56", "56", "56", "56", "224"],
                     ["Validation", "12", "12", "12", "12", "48"],
@@ -150,8 +155,8 @@ class Report:
                     ["Total", "80", "80", "80", "80", "320"]],
                    [117, 74, 74, 86, 76, 85])
         self.paragraph(
-            "Keep every physical sheet and camera session in one split. Photograph the selected cells with the "
-            "neighboring symbols covered. Add newly drawn shapes and distribute changes in pen, lighting, angle, and "
+            "For the course capture, keep each physical sheet and camera session in one split. Photograph selected "
+            "cells with the neighboring symbols covered. Add fresh drawings and distribute changes in pen, lighting, angle, and "
             "author across classes. Counting the 58 existing grid photos leaves 22 further captures after 320 new ones."
         )
         self.heading("Preprocessing")
@@ -160,54 +165,71 @@ class Report:
             "It checks for a usable shape, extracts the ink, and scales it without stretching into a centered "
             "32 by 32 grayscale crop with a margin. Training reads the same crop format."
         )
-        self.heading("Development data")
-        self.paragraph(
-            "The procedural preview uses 224 training sketches, 48 validation sketches, and 48 test sketches. "
-            "It exercises the pipeline under controlled drawing and background variation. The course counts "
-            "will come from the separately captured originals."
-        )
+        if self.pilot:
+            self.heading("Capture session")
+            self.paragraph(
+                "Camera timestamps for the 58 source photos span six minutes and nineteen seconds. "
+                "We treat the photos as one apparent session. The split uses 16 training sheets, four "
+                "validation sheets, and four test sheets. It measures generalization across sheets within one session."
+            )
+        else:
+            self.heading("Development data")
+            self.paragraph(
+                "The procedural preview uses 224 training sketches, 48 validation sketches, and 48 test sketches. "
+                "The course counts will come from the separately captured originals."
+            )
         self.finish_page()
 
     def methods(self) -> None:
         self.header("Method", "Same CNN, different training data",
                     "The held-out split becomes visible to the evaluator after the checkpoints are frozen.")
-        self.table([["Component", "Development run", "Course run"],
+        self.table([["Component", "Grid pilot" if self.pilot else "Development run", "Course run"],
                     ["Classifier", "Three convolution blocks", "Same architecture"],
-                    ["Optimizer budget", "240 matched updates", "400 matched updates"],
+                    ["Optimizer budget", "400 matched updates" if self.pilot else "240 matched updates", "400 matched updates"],
                     ["Checkpoint", "Best validation macro F1", "Best validation macro F1"],
-                    ["Classifier seeds", "42", "42, 43, 44"],
+                    ["Classifier seeds", "42, 43, 44" if self.pilot else "42", "42, 43, 44"],
                     ["cVAE latent dimensions", "16", "16"],
-                    ["Generator training", "45 epochs", "60 epochs"]], [162, 176, 174])
+                    ["Generator training", "60 epochs" if self.pilot else "45 epochs", "60 epochs"]], [162, 176, 174])
+        retained = self.metrics["augmentation"]["per_class"]
+        method = "after visual review" if self.pilot else "using a contrast screen"
         self.paragraph(
             "The cVAE receives the class label in its encoder and decoder. It trains on the training split "
-            "and generates candidates from sampled latent vectors. Course candidates will receive visual review "
-            "before selection. The development run kept 56 candidates per class using a contrast screen."
+            "and generates candidates from sampled latent vectors. "
+            f"We kept {retained} samples per class {method}."
         )
         self.figure(self.run / "results" / "classifier_curves.png", CONTENT, 193)
-        self.paragraph("Learning curves from the procedural preview, seed 42.", size=9, tone=MUTED)
+        self.paragraph("Learning curves for the checkpoint pair used in the demo, seed 42.", size=9, tone=MUTED)
         self.finish_page()
 
     def results(self) -> None:
-        self.header("Engineering check", "Results on practice sketches",
-                    "Both models evaluated the same 48 procedural test sketches.")
+        self.header("Grid-crop pilot" if self.pilot else "Engineering check",
+                    "Results on held-out grid sheets" if self.pilot else "Results on practice sketches",
+                    "The demo pair, seed 42, evaluated the same four held-out sheets."
+                    if self.pilot else "Both models evaluated the same 48 procedural test sketches.")
         r = self.metrics["by_seed"][self.seed]
         pairs = self.metrics["paired"][self.seed]
         self.table([["Training data", "Accuracy", "Macro F1", "Correct / 48"],
-                    ["Base practice sketches", f"{r['real_only']['accuracy']:.1%}", f"{r['real_only']['macro_f1']:.3f}",
+                    ["Real only" if self.pilot else "Base practice sketches",
+                     f"{r['real_only']['accuracy']:.1%}", f"{r['real_only']['macro_f1']:.3f}",
                      str(pairs["both_correct"] + pairs["regressed"])],
-                    ["Base sketches + cVAE", f"{r['augmented']['accuracy']:.1%}", f"{r['augmented']['macro_f1']:.3f}",
+                    ["Real plus cVAE" if self.pilot else "Base sketches plus cVAE",
+                     f"{r['augmented']['accuracy']:.1%}", f"{r['augmented']['macro_f1']:.3f}",
                      str(pairs["both_correct"] + pairs["fixed"])]], [205, 93, 93, 121])
         self.figure(self.run / "results" / "confusion_matrices.png", CONTENT, 220)
-        self.heading("One prediction changed")
+        self.heading("Paired comparison")
         self.paragraph(
-            "The base model classified a thin oval as a square. The augmented model predicted circle. "
-            "The low-contrast stroke and small crop may have made the rounded contour harder to distinguish. "
-            "The other 47 practice sketches received correct predictions from both models."
+            f"Augmentation corrected {pairs['fixed']} predictions and introduced {pairs['regressed']} new errors "
+            f"for seed {self.seed}. Both classifiers got {pairs['both_correct']} drawings right."
         )
-        self.paragraph(
-            "Report the real-photo accuracy and macro F1 after the final experiment. The practice figures "
-            "verify the workflow and leave the research question open.", tone=MUTED,
-        )
+        if self.pilot:
+            self.paragraph(
+                "Across the three paired seeds, mean macro F1 was "
+                f"{self.metrics['mean']['real_only']['macro_f1']:.3f} for real only and "
+                f"{self.metrics['mean']['augmented']['macro_f1']:.3f} for the augmented model. The test sheets "
+                "share the same session as the training sheets. Course eligibility remains pending.", tone=MUTED,
+            )
+        else:
+            self.paragraph("The practice figures verify the workflow. The course comparison is pending.", tone=MUTED)
         self.finish_page()
 
     def close(self) -> None:
@@ -220,12 +242,12 @@ class Report:
         local_width = 241
         left = MARGIN + 268
         self.paragraph("<b>What to inspect</b>", size=13, left=left, width=local_width)
-        self.paragraph(
-            "Alongside the thin circle error, both models handled a dark circle, a slanted square, "
-            "a triangle, and a rotated plus. Review faint strokes, shadows and unusual orientations "
-            "on genuine held-out photos after the course run.",
-            left=left, width=local_width,
+        observations = self.run / "results" / "case_observations.txt"
+        copy = observations.read_text(encoding="utf-8").strip() if observations.exists() else (
+            "The comparison includes correct predictions from each class. Inspect variation in stroke weight, "
+            "and use the representative cases to discuss differences between model predictions."
         )
+        self.paragraph(escape(copy), left=left, width=local_width)
         self.paragraph("<b>Live demo</b>", size=13, left=left, width=local_width)
         self.paragraph(
             "Draw a plus, compare the scores, then say “show triangles” to open the cVAE gallery. "
