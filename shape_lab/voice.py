@@ -17,6 +17,7 @@ COMMANDS = {
     "analyze the drawing": ("analyze", None),
     "analyze this drawing": ("analyze", None),
     "analyze shape": ("analyze", None),
+    "compare model": ("analyze", None),
     "compare models": ("analyze", None),
     "compare the models": ("analyze", None),
 }
@@ -26,12 +27,17 @@ for label, plural in zip(LABELS, ("circles", "squares", "triangles", "plus signs
         COMMANDS[f"show me {wording}"] = ("gallery", label)
 
 # Short command variants observed in speech playback checks.
-for wording in ("show dry angles", "so triangle", "so triangles", "show triangle gallery"):
+for wording in (
+    "show dry angles", "so triangle", "so triangles", "so try and pull",
+    "show triangle gallery",
+):
     COMMANDS[wording] = ("gallery", "triangle")
 
 
 def parse_command(text: str) -> tuple[str, str | None] | None:
     normalized = re.sub(r"[^a-z]+", " ", text.lower()).strip().replace("analyse", "analyze")
+    normalized = re.sub(r"\bthe\b", " ", normalized)
+    normalized = re.sub(r"\s+", " ", normalized).strip()
     return COMMANDS.get(normalized)
 
 
