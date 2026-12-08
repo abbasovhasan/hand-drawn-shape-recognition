@@ -30,7 +30,7 @@ Use the [Colab notebook](notebooks/Shape_Recognition_Colab.ipynb) or run the com
 .venv/bin/python -m pip install -r requirements-report.txt
 ```
 
-Complete the supplied `Individual photo capture checklist.xlsx` with each new filename, actual capture session, and photographer. Keep the 320 planned photos in one flat intake folder with those exact filenames. The importer verifies the 224/48/48 split, 80 photos per class, duplicate files, and sheet/session grouping, then copies originals into the grouped dataset and writes `capture-metadata.csv`.
+Complete the supplied `Individual photo capture checklist.xlsx` with each new filename, actual capture session, and photographer. Photograph train, validation, and test in separate camera sessions, and keep each physical sheet within one split. Put the 320 planned photos in one flat intake folder with those exact filenames. The importer verifies the 224/48/48 split, 80 photos per class, duplicate files, and sheet/session grouping, then copies originals into the grouped dataset and writes `capture-metadata.csv`.
 
 ```sh
 CHECKLIST="/path/to/Individual photo capture checklist.xlsx"

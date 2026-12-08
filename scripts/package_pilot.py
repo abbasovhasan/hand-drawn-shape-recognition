@@ -173,8 +173,12 @@ The photographed A4 grids contain multiple symbols, so their pilot scores remain
 
     models = destination / "02 Model training"
     copy_items(models, ROOT / "shape_lab", ROOT / "notebooks", ROOT / "docs", ROOT / "requirements.txt",
-               ROOT / "requirements-train.txt", run / "config.json", run / "accepted.csv", run / "augmentation.json")
-    copy_items(models / "scripts", ROOT / "scripts" / "crop_grid_photos.py", ROOT / "scripts" / "make_preview_data.py")
+               ROOT / "requirements-train.txt", ROOT / "requirements-report.txt",
+               run / "config.json", run / "accepted.csv", run / "augmentation.json")
+    copy_items(
+        models / "scripts", ROOT / "scripts" / "crop_grid_photos.py",
+        ROOT / "scripts" / "make_preview_data.py", ROOT / "scripts" / "import_capture_checklist.py",
+    )
     copy_items(models / "generator", run / "generator" / "cvae.pt", run / "generator" / "curve.csv")
     candidates = run / "candidates"
     copy_items(models / "candidates", candidates / "review.csv", candidates / "contact", candidates / "images")
@@ -195,6 +199,23 @@ in the sibling 03 Results folder.
 To fit another run, use the baseline, generate, and augment stages of shape_lab.train with
 a new output path. The Colab notebook supports collecting eligible photos and fitting the
 course run from a new dataset. Recheck the generated candidates before training on them.
+
+## Import the course photo set
+
+Complete `../01 Dataset/Individual photo capture checklist.xlsx` with each camera filename,
+the actual capture session, and photographer. Capture train, validation, and test in separate
+sessions; keep every physical sheet and session within its assigned split. Put exactly the
+listed 320 original photos in a flat folder. Install requirements-report.txt, then run from
+this directory:
+
+    python scripts/import_capture_checklist.py --checklist "../01 Dataset/Individual photo capture checklist.xlsx" --photos data/course-intake --dataset-root data/course
+    python -m shape_lab.dataset prepare --root data/course --kind course --prior-captures 58
+
+The importer preserves the originals, records photographer and source metadata, and refuses
+missing, extra, repeated, or cross-split files. Inspect each generated `photo-review.csv` and
+mark a row eligible only after confirming the original is one complete symbol with acceptable
+focus and no neighboring mark or grid line. The current multi-symbol grid results remain a
+pilot unless the instructor explicitly approves them.
 """, encoding="utf-8")
     copy_items(destination / "03 Results", *(run / "results").iterdir())
 
@@ -221,7 +242,7 @@ Whisper Tiny weights ahead of the presentation with .venv/bin/python -m shape_la
 This private handoff contains the full grid-crop pilot and draft course materials.
 Open the dataset folder for camera originals, grouped splits, and crop provenance.
 Read 01 Dataset/Drive photo audit.md for the source counts, grouped split, and assignment constraint.
-Use the individual photo capture checklist to record the class, physical sheet, capture session, camera filename and photographer for each new one-symbol photograph.
+Use the individual photo capture checklist and `02 Model training/scripts/import_capture_checklist.py` to record, group, and prepare each new one-symbol photograph. Capture train, validation, and test in separate sessions.
 Use the training and results folders to inspect and reproduce the comparison.
 The demo folder contains the working local pilot with saved weights and launch instructions.
 The report and presentation summarize the pilot evidence.
