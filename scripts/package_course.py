@@ -161,6 +161,9 @@ def build_package(
         copy_item(dataset_dir / "originals", dataset_root / "originals")
         copy_item(dataset_dir / "prepared" / data.name, data)
         copy_item(dataset_dir / "team-contributions.json", team)
+        capture_metadata = dataset_root / "capture-metadata.csv"
+        if capture_metadata.is_file():
+            copy_item(dataset_dir / capture_metadata.name, capture_metadata)
         prior_photos = ROOT / "data" / "drive-grids"
         if prior_photos.is_dir():
             prior_files = sorted(path for path in prior_photos.iterdir() if path.is_file())
@@ -198,7 +201,10 @@ def build_package(
             source = ROOT / name
             if source.exists():
                 copy_item(model_dir / name, source)
-        for name in ("dataset.py", "train.py", "evaluate.py", "build_preview_report.py", "package_course.py", "build_deck.mjs"):
+        for name in (
+            "dataset.py", "train.py", "evaluate.py", "build_preview_report.py",
+            "package_course.py", "build_deck.mjs", "import_capture_checklist.py",
+        ):
             source = ROOT / "scripts" / name if name.endswith(".py") or name.endswith(".mjs") else ROOT / name
             if source.is_file():
                 copy_item(model_dir / "scripts" / name, source)
@@ -208,6 +214,13 @@ def build_package(
                 copy_item(model_dir / "run" / name, source)
         (model_dir / "README.md").write_text(
             "# Reproduce the course comparison\n\n"
+            "For future captures, first complete `../01 Dataset/Individual photo capture checklist.xlsx`. "
+            "Install requirements-report.txt, then run the included `scripts/import_capture_checklist.py` "
+            "with that checklist and a flat folder containing exactly the listed original photos. The importer "
+            "groups images by split, actual camera session, physical sheet, and class, and records photographer "
+            "and source metadata. From this directory, use `python scripts/import_capture_checklist.py "
+            "--checklist '../01 Dataset/Individual photo capture checklist.xlsx' --photos data/course-intake "
+            "--dataset-root data/course`.\n\n"
             "Install requirements-train.txt, review 01 Dataset/prepared/*/photo-review.csv, then run "
             "the baseline, generate, and augment stages in shape_lab.train. Evaluate only after the "
             "test set is frozen and both classifier arms finish. The saved run and Results folder contain "

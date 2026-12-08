@@ -28,10 +28,18 @@ Use the [Colab notebook](notebooks/Shape_Recognition_Colab.ipynb) or run the com
 .venv/bin/python -m pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
 .venv/bin/python -m pip install -r requirements-train.txt
 .venv/bin/python -m pip install -r requirements-report.txt
-.venv/bin/python -m shape_lab.dataset init --root data/course
 ```
 
-Fill `data/course/originals/<split>/<session>/<sheet>/<class>/<photo>` with the original one-symbol photographs. The preparation command prints a versioned data path. Use the count of previous and excluded captures when applying the 400-photo cap. The example uses the 58 known grid photos.
+Complete the supplied `Individual photo capture checklist.xlsx` with each new filename, actual capture session, and photographer. Keep the 320 planned photos in one flat intake folder with those exact filenames. The importer verifies the 224/48/48 split, 80 photos per class, duplicate files, and sheet/session grouping, then copies originals into the grouped dataset and writes `capture-metadata.csv`.
+
+```sh
+CHECKLIST="/path/to/Individual photo capture checklist.xlsx"
+.venv/bin/python scripts/import_capture_checklist.py \
+  --checklist "$CHECKLIST" \
+  --photos data/course-intake --dataset-root data/course
+```
+
+The preparation command prints a versioned data path. If all 320 planned photos are taken in addition to the 58 existing grid photos, the group total is 378, leaving 22 captures for retakes within the 400-photo cap. The grid photos remain excluded from final training and evaluation.
 
 ```sh
 DATA=$(.venv/bin/python -m shape_lab.dataset prepare --root data/course --kind course --prior-captures 58)
@@ -92,7 +100,7 @@ libreoffice --headless --convert-to pdf --outdir output "$DECK"
   --slides-pdf "$SLIDES_PDF" --team "$TEAM"
 ```
 
-The package builder rechecks that the photo review is complete, session and sheet groups stay in one split, all training and exported model hashes match, the four classes and 400-photo limit are satisfied, and the five required folders contain their deliverables. It places the 58 earlier grid captures and their source audit under `01 Dataset/prior-grid-pilot/`, counted against the limit but excluded from final training and test evaluation.
+The package builder rechecks that the photo review is complete, session and sheet groups stay in one split, all training and exported model hashes match, the four classes and 400-photo limit are satisfied, and the five required folders contain their deliverables. It includes the actual capture log and metadata plus the 58 earlier grid captures and their source audit under `01 Dataset/prior-grid-pilot/`, counted against the limit but excluded from final training and test evaluation.
 
 ## Deploy from GitHub
 
