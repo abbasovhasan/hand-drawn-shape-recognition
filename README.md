@@ -27,6 +27,7 @@ Use the [Colab notebook](notebooks/Shape_Recognition_Colab.ipynb) or run the com
 ```sh
 .venv/bin/python -m pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
 .venv/bin/python -m pip install -r requirements-train.txt
+.venv/bin/python -m pip install -r requirements-report.txt
 .venv/bin/python -m shape_lab.dataset init --root data/course
 ```
 
@@ -35,6 +36,11 @@ Fill `data/course/originals/<split>/<session>/<sheet>/<class>/<photo>` with the 
 ```sh
 DATA=$(.venv/bin/python -m shape_lab.dataset prepare --root data/course --kind course --prior-captures 58)
 RUN=runs/course
+```
+
+The prepare step checks the 80–100 photo target per class, the 400-photo group cap, and split separation by sheet and camera session. It creates `$DATA/photo-review.csv`. Inspect every original photo and prepared crop; mark `decision` as `eligible` only when it shows one complete shape, with no other symbol or grid line, and has acceptable focus. Replace or remove retakes and prepare a new version. Training, evaluation, report generation, and final packaging stop until every row is marked eligible.
+
+```sh
 .venv/bin/python -m shape_lab.train baseline --data "$DATA" --run "$RUN"
 .venv/bin/python -m shape_lab.train generate --data "$DATA" --run "$RUN"
 ```
@@ -52,6 +58,41 @@ SHAPE_ASSET_DIR="$PWD/data/course-release" .venv/bin/streamlit run app.py
 Run evaluation once both arms are frozen. The results folder contains per-class scores, confusion matrices, learning curves, paired outcomes, predictions, and representative cases to review. The export checks both ONNX files against PyTorch on validation examples. The classifiers have the same architecture, step count, standard augmentation, and validation checkpoint rule. Training resumes from the last recorded interval in the same run folder.
 
 For classroom evaluation, open the app in a fresh environment and try a photo captured after training. Record actual authorship, capture notes, exact split counts, and observations from the error review in the report. Use only release artifacts approved for publication in a public app.
+
+### Build the final report and private handoff
+
+Create `data/team-contributions.json` with this structure, replacing every value with actual names and work:
+
+```json
+{
+  "members": [
+    {"name": "Actual name", "contributions": ["Actual project work"]},
+    {"name": "Actual name", "contributions": ["Actual project work"]}
+  ]
+}
+```
+
+After course evaluation and export, build the report with the same prepared data, matching run, and team file. Build the editable deck and slide PDF from that run, then package the private originals and final artifacts with `scripts/package_course.py`. Keep the resulting package and archive under `output/`; both paths are ignored by Git.
+
+```sh
+SITE=https://abbasovhasan.github.io/hand-drawn-shape-recognition/
+TEAM=data/team-contributions.json
+REPORT="output/Shape Recognition Course Report.pdf"
+DECK="output/Shape Recognition Course Presentation.pptx"
+SLIDES_PDF="output/Shape Recognition Course Presentation.pdf"
+
+.venv/bin/python scripts/build_preview_report.py --output "$REPORT" --run "$RUN" --data "$DATA" --team "$TEAM" --website "$SITE"
+node scripts/build_deck.mjs "$RUN" "$DECK" "$SITE" "$DATA" "$TEAM"
+libreoffice --headless --convert-to pdf --outdir output "$DECK"
+.venv/bin/python scripts/package_course.py \
+  --output "output/Shape Recognition Course Package" \
+  --archive "output/Shape Recognition Course Package.zip" \
+  --dataset-root data/course --data "$DATA" --run "$RUN" \
+  --release data/course-release --report "$REPORT" --deck "$DECK" \
+  --slides-pdf "$SLIDES_PDF" --team "$TEAM"
+```
+
+The package builder rechecks that the photo review is complete, session and sheet groups stay in one split, all training and exported model hashes match, the four classes and 400-photo limit are satisfied, and the five required folders contain their deliverables. It places the 58 earlier grid captures and their source audit under `01 Dataset/prior-grid-pilot/`, counted against the limit but excluded from final training and test evaluation.
 
 ## Deploy from GitHub
 

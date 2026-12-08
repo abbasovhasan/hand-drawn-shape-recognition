@@ -18,6 +18,7 @@ from shape_lab import LABELS, SPLITS
 from shape_lab.preprocess import IMAGE_SUFFIXES, PREPROCESS_VERSION, ImageInputError, prepare_shape
 
 FIELDS = ("id", "label", "split", "session", "sheet", "source", "source_sha256", "image", "image_sha256")
+REVIEW_FIELDS = ("id", "label", "split", "session", "sheet", "source", "image", "decision", "note")
 
 
 def write_json(path: Path, value: dict) -> None:
@@ -55,6 +56,22 @@ def file_digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def checked_file(root: Path, relative: str, description: str) -> Path:
+    root = root.resolve()
+    relative_path = Path(relative)
+    if relative_path.is_absolute() or ".." in relative_path.parts:
+        raise ValueError(f"{description} path is not a dataset-relative file: {relative}")
+    path = root / relative_path
+    if any((root / Path(*relative_path.parts[:index])).is_symlink()
+           for index in range(1, len(relative_path.parts) + 1)):
+        raise ValueError(f"{description} path must not contain a symlink: {relative}")
+    if not path.resolve().is_relative_to(root):
+        raise ValueError(f"{description} path escapes its dataset directory: {relative}")
+    if not path.is_file():
+        raise ValueError(f"{description} file is missing: {relative}")
+    return path
+
+
 def validate_groups(rows: list[dict], *, by_session: bool = True) -> None:
     ownership = {}
     seen_drawings = set()
@@ -77,6 +94,47 @@ def validate_groups(rows: list[dict], *, by_session: bool = True) -> None:
 def split_counts(rows: list[dict]) -> dict:
     counts = Counter((row["split"], row["label"]) for row in rows)
     return {split: {label: counts[split, label] for label in LABELS} for split in SPLITS}
+
+
+def write_photo_review(path: Path, rows: list[dict]) -> None:
+    review = [{key: row[key] for key in REVIEW_FIELDS if key in row} for row in rows]
+    for row in review:
+        row["decision"] = ""
+        row["note"] = ""
+    write_csv(path, REVIEW_FIELDS, review)
+
+
+def validate_photo_review(path: Path, rows: list[dict]) -> None:
+    if not path.is_file():
+        raise ValueError(f"Complete the visual eligibility review at {path} before training.")
+    reviews = read_csv(path)
+    by_id = {row["id"]: row for row in reviews}
+    if len(by_id) != len(reviews) or set(by_id) != {row["id"] for row in rows}:
+        raise ValueError("The visual review must have exactly one row for every photo in manifest.csv.")
+    pending, rejected = [], []
+    for row in rows:
+        review = by_id[row["id"]]
+        for key in ("label", "split", "session", "sheet", "source", "image"):
+            if review.get(key) != row[key]:
+                raise ValueError(f"The visual review metadata changed for {row['source']}.")
+        decision = review.get("decision", "").strip().lower()
+        if decision == "eligible":
+            continue
+        if decision == "retake":
+            rejected.append(row["source"])
+        else:
+            pending.append(row["source"])
+    if rejected:
+        raise ValueError(
+            "Retake or remove ineligible photos, prepare a new dataset version, and review again: "
+            + ", ".join(rejected[:12])
+        )
+    if pending:
+        raise ValueError(
+            f"Visual eligibility review is incomplete for {len(pending)} photos. "
+            "Set decision=eligible only after confirming one complete symbol, no second symbol or grid line, "
+            "and acceptable focus in the original and crop."
+        )
 
 
 def find_originals(root: Path, *, by_session: bool = True) -> list[dict]:
@@ -120,6 +178,12 @@ def prepare_dataset(root: Path, kind: str, prior_captures: int) -> Path:
     missing = [f"{split}/{label}" for split in SPLITS for label in LABELS if counts[split][label] == 0]
     if missing:
         raise ValueError("Add originals for " + ", ".join(missing))
+    if kind == "course":
+        class_totals = {label: sum(counts[split][label] for split in SPLITS) for label in LABELS}
+        outside_target = {label: count for label, count in class_totals.items() if not 80 <= count <= 100}
+        if outside_target:
+            detail = ", ".join(f"{label}={count}" for label, count in outside_target.items())
+            raise ValueError(f"The course target is 80–100 original photos per class; current counts: {detail}.")
 
     identity = hashlib.sha256(json.dumps([PREPROCESS_VERSION, kind, prior_captures, rows]).encode()).hexdigest()
     versions = root / "prepared"
@@ -145,11 +209,14 @@ def prepare_dataset(root: Path, kind: str, prior_captures: int) -> Path:
         if errors:
             raise ValueError("Review or retake these photos:\n" + "\n".join(errors))
         write_csv(staging / "manifest.csv", FIELDS, rows)
+        if kind == "course":
+            write_photo_review(staging / "photo-review.csv", rows)
         write_json(staging / "dataset.json", {
             "id": identity, "kind": kind, "preprocess_version": PREPROCESS_VERSION,
             "images": len(rows), "counts": counts,
             "originals": 0 if kind == "grid-pilot" else len(rows), "previous_captures": prior_captures,
             "split_unit": "sheet and session" if by_session else "sheet",
+            "manual_photo_review_required": kind == "course",
             "manifest_sha256": file_digest(staging / "manifest.csv"),
         })
         try:
@@ -163,6 +230,7 @@ def prepare_dataset(root: Path, kind: str, prior_captures: int) -> Path:
 
 
 def validate_prepared(path: Path) -> tuple[dict, list[dict]]:
+    path = path.resolve()
     info = read_json(path / "dataset.json")
     if info["preprocess_version"] != PREPROCESS_VERSION:
         raise ValueError("Prepare the originals again for the current image preprocessing version.")
@@ -172,6 +240,21 @@ def validate_prepared(path: Path) -> tuple[dict, list[dict]]:
     validate_groups(rows, by_session=info["kind"] != "grid-pilot")
     if split_counts(rows) != info["counts"]:
         raise ValueError("The manifest counts disagree with the recorded dataset metadata.")
+    originals = path.parent.parent / "originals"
+    for row in rows:
+        source = checked_file(originals, row["source"], "Original photo")
+        if file_digest(source) != row["source_sha256"]:
+            raise ValueError(f"An original photo changed after preparation: {row['source']}")
+        image = checked_file(path, row["image"], "Prepared crop")
+        if file_digest(image) != row["image_sha256"]:
+            raise ValueError(f"A prepared crop changed after preparation: {row['image']}")
+    if info["kind"] == "course":
+        class_totals = {label: sum(info["counts"][split][label] for split in SPLITS) for label in LABELS}
+        if any(not 80 <= count <= 100 for count in class_totals.values()):
+            raise ValueError("The course dataset needs 80–100 original photographs per class.")
+        if info["images"] + int(info.get("previous_captures", 0)) > 400:
+            raise ValueError("The course dataset exceeds the 400-photo group cap.")
+        validate_photo_review(path / "photo-review.csv", rows)
     return info, rows
 
 

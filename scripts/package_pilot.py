@@ -57,6 +57,33 @@ def describe_source_audit(destination: Path) -> None:
     sheets = json.loads((audit / "inspection.json").read_text(encoding="utf-8"))["sheets"]
     with (data / "photo-provenance.csv").open(newline="", encoding="utf-8-sig") as file:
         provenance = list(csv.DictReader(file))
+    split_by_sheet = {row["sheet"]: row["split"] for row in provenance}
+    crops_by_source = {}
+    for row in provenance:
+        crops_by_source[row["grid_file"]] = crops_by_source.get(row["grid_file"], 0) + 1
+    with (destination / "source-photo-audit.csv").open("w", encoding="utf-8", newline="") as file:
+        fields = ("source_file", "sha256", "capture_time_exif", "session", "width", "height",
+                  "inspection_status", "pilot_status", "pilot_split", "selected_crops",
+                  "course_eligibility", "note")
+        writer = csv.DictWriter(file, fieldnames=fields)
+        writer.writeheader()
+        for sheet in sheets:
+            selected = crops_by_source.get(sheet["file"], 0)
+            split = split_by_sheet.get(sheet["sheet"], "")
+            if selected:
+                status, note = "selected_grid_crops", f"{selected} reviewed crops assigned to {split}."
+            elif sheet["status"] == "landscape_reserve":
+                status, note = "landscape_reserve", "Kept in private archive; not allocated to the grid pilot."
+            else:
+                status, note = "not_allocated", "Not selected for this pilot; not marked unusable."
+            writer.writerow({
+                "source_file": sheet["file"], "sha256": sheet["sha256"],
+                "capture_time_exif": sheet["capture_time_exif"], "session": sheet["session"],
+                "width": sheet["dimensions"][0], "height": sheet["dimensions"][1],
+                "inspection_status": sheet["status"], "pilot_status": status, "pilot_split": split,
+                "selected_crops": selected,
+                "course_eligibility": "grid-crop pilot only; instructor approval required", "note": note,
+            })
 
     statuses = {}
     for sheet in sheets:

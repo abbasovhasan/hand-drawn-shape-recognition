@@ -26,6 +26,10 @@ CELL_FIELDS = ("cell", "sheet", "proposed_label", "status", "issue", "image")
 TRACE_FIELDS = ("cell", "split", "label", "sheet", "session", "grid_file", "grid_sha256",
                 "capture_time_exif", "row", "column", "detection_width", "detection_height",
                 "box_corners_xy", "file", "file_sha256")
+SOURCE_AUDIT_FIELDS = (
+    "source_file", "sha256", "capture_time_exif", "session", "width", "height",
+    "inspection_status", "pilot_status", "pilot_split", "selected_crops", "course_eligibility", "note",
+)
 
 
 def _arrange(boxes: list[tuple]) -> list[tuple] | None:
@@ -235,6 +239,31 @@ def build(review: Path, decisions: Path, destination: Path) -> None:
                 })
     write_csv(destination / "photo-provenance.csv", TRACE_FIELDS, trace)
     shutil.copyfile(decisions, destination / "reviewed-sheet-allocation.csv")
+    split_by_sheet = {row["sheet"]: row["split"] for row in choices}
+    crops_by_source = Counter(row["grid_file"] for row in trace)
+    audit_rows = []
+    for item in read_json(review / "inspection.json")["sheets"]:
+        used = crops_by_source.get(item["file"], 0)
+        split = split_by_sheet.get(item["sheet"], "")
+        if used:
+            pilot_status = "selected_grid_crops"
+            note = f"{used} visually reviewed crops assigned to {split}."
+        elif item["status"] == "landscape_reserve":
+            pilot_status = "landscape_reserve"
+            note = "Kept in the private source archive; not allocated to this grid pilot."
+        else:
+            pilot_status = "not_allocated"
+            note = "Not allocated to this pilot; this does not mark the source photo as unusable."
+        audit_rows.append({
+            "source_file": item["file"], "sha256": item["sha256"],
+            "capture_time_exif": item["capture_time_exif"], "session": item["session"],
+            "width": item["dimensions"][0], "height": item["dimensions"][1],
+            "inspection_status": item["status"], "pilot_status": pilot_status,
+            "pilot_split": split, "selected_crops": used,
+            "course_eligibility": "grid-crop pilot only; instructor approval required",
+            "note": note,
+        })
+    write_csv(destination / "source-photo-audit.csv", SOURCE_AUDIT_FIELDS, audit_rows)
     write_json(destination / "grid-pilot.json", {
         "kind": "grid-pilot", "source_photos_audited": len(sources), "derived_images": len(trace),
         "preparation": "Perspective-corrected printed box with borders trimmed. Visual review preceded split.",
