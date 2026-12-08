@@ -9,6 +9,8 @@ The photographed A4 sheets already contain the drawings. Put a plain white paper
 | Test | 12 | 12 | 12 | 12 | 48 |
 | Total | 80 | 80 | 80 | 80 | 320 |
 
+The private delivery package includes **01 Dataset/Individual photo capture checklist.xlsx**. It links each source grid photograph, identifies the target drawing by sheet, row, column and class, assigns a split and batch, and provides fields for the new camera filename, actual capture session and photographer. Photograph each listed drawing once in a separate frame containing exactly that symbol. Capture each batch in its own session and keep the assigned sheets and sessions within their split. The checklist covers 224 training, 48 validation and 48 test photographs, with 56, 12 and 12 images per class respectively.
+
 An easy division for two students is two training batches of 14 photos per class each, one validation batch of six per class, and one test batch of six per class per student. Assign complete physical sheets and camera sessions to a split before taking the photos. Keep separate sheets for the other splits. Mix conditions across classes and include fresh drawings in each split. The test set works best with fresh camera sessions and a good variety of authors, stroke weights, and lighting.
 
 Name each upload batch with its split and one unique capture-session ID. Within each batch, use a folder for the physical sheet and folders named `circle`, `square`, `triangle`, and `plus`. A path can look like:
