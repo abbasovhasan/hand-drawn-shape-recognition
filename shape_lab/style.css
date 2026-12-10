@@ -48,12 +48,14 @@ h1, h2, h3 {letter-spacing: -0.035em;}
 .badge-row {display: flex; flex-wrap: wrap; gap: .45rem; margin: .55rem 0 .85rem;}
 .count-badge {padding: .35rem .7rem; border-radius: 999px; font-size: .86rem; font-weight: 650; background: #edf2fa; color: #172542; border: 1px solid #d1def2;}
 .voice-banner {border-radius: .85rem; padding: .78rem 1rem; margin: .35rem 0 .75rem; border: 1px solid #cde9df; background: #eef9f4; color: #16483e;}
+.voice-banner.qa {border-color: #c5d7fb; background: #eef4ff; color: #183264;}
 .voice-banner.warn {border-color: #f3cfa6; background: #fff6ea; color: #75420e;}
 .voice-banner.err {border-color: #f4c2bc; background: #fdecea; color: #8a231b;}
 .voice-banner-top {display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; justify-content: space-between;}
 .voice-quote {font-size: 1.05rem; font-weight: 700;}
 .voice-engine {font-size: .8rem; font-weight: 650; padding: .15rem .55rem; border-radius: 999px; background: #ffffffb8; border: 1px solid #00000018;}
 .voice-action {font-size: .92rem; margin-top: .25rem;}
+.voice-answer {font-size: .95rem; line-height: 1.48; margin-top: .38rem; padding: .55rem .75rem; border-radius: .6rem; background: #ffffffcc; border: 1px solid #d5e2fc; color: #13284f;}
 .voice-note {font-size: .82rem; opacity: .86; margin-top: .2rem;}
 .class-scores {width: 100%; border-collapse: collapse; font-size: .94rem; color: #21334f;}
 .class-scores caption {text-align: left; font-weight: 650; padding-bottom: .5rem;}

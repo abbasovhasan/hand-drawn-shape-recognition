@@ -170,6 +170,44 @@ def test_dihedral_ood_accepts_right_mirrored_and_sideways_triangles():
         assert ood.known, f"Valid triangle rejected: {ood.reasons}"
 
 
+def test_conversational_voice_qa_routing_and_offline_context():
+    from shape_lab.voice import (
+        answer_question_offline,
+        ask_text_assistant,
+        is_question,
+        parse_command,
+        parse_gemini_response,
+    )
+
+    assert is_question("Why was this triangle rejected?")
+    assert is_question("Bu trapesiya niyə rədd edildi?")
+    # Questions mentioning a shape name must NOT accidentally jump to the gallery
+    assert parse_command("Why was this triangle rejected?") is None
+    assert parse_command("Trapesiya niyə kvadrat sayılmır?") is None
+
+    tr, cmd, ans = parse_gemini_response(
+        '{"transcript":"Bu fiqur niyə rədd edildi?","action":"question","target_class":null,'
+        '"answer":"Bu fiqur trapesiya olduğu üçün OOD qoruyucusu tərəfindən rədd edildi."}'
+    )
+    assert tr == "Bu fiqur niyə rədd edildi?"
+    assert cmd is None
+    assert "trapesiya" in ans.lower()
+
+    ctx = {
+        "latest_analysis": {
+            "real_only": {"label": "square", "confidence": 0.94},
+            "augmented": {"label": "square", "confidence": 0.91},
+            "ood": {"known": False, "reasons": ["Opposite sides differ too much in length (looks like a trapezoid)."]},
+        }
+    }
+    offline_ans = answer_question_offline("Why was this shape rejected?", ctx)
+    assert "trapezoid" in offline_ans.lower()
+
+    text_res = ask_text_assistant("Which model is better?", engine="auto", api_key="", context=ctx)
+    assert text_res.command is None
+    assert "100.0%" in text_res.answer or "1.000" in text_res.answer
+
+
 class _DummySegment:
     text = "show circles"
 

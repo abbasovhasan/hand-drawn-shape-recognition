@@ -505,6 +505,8 @@ async function assessBrowserOOD(label, tensorData, features, minConf, geomArgs) 
   return { known: reasons.length === 0, reasons, diag: diag.join(" · ") };
 }
 
+let lastBrowserAnalysis = null;
+
 async function analyze() {
   if (!models) return null;
   const request = ++revision;
@@ -536,6 +538,15 @@ async function analyze() {
     const minConf = Math.min(predictions[0][top[0]], predictions[1][top[1]]);
     const baseFeats = outputs[0].features?.data ?? null;
     const ood = await assessBrowserOOD(labels[top[0]], geom.tensorData, baseFeats, minConf, geom);
+    lastBrowserAnalysis = {
+      realLabel: labelName(labels[top[0]]),
+      realConf: predictions[0][top[0]],
+      augLabel: labelName(labels[top[1]]),
+      augConf: predictions[1][top[1]],
+      known: ood.known,
+      reasons: ood.reasons,
+      diag: ood.diag,
+    };
     $("ood-diag").textContent = ood.diag ? "OOD signals — " + ood.diag : "";
     let summaryText;
     if ($("ood-toggle").checked && !ood.known) {
@@ -720,9 +731,69 @@ function showVoiceResult(heard, action, kind = "ok") {
   box.hidden = false;
 }
 
+function isBrowserQuestion(rawText) {
+  const t = rawText.trim().toLowerCase();
+  if (!t) return false;
+  if (t.includes("?")) return true;
+  return /^(why|what|how|which|who|explain|tell me|niyə|niye|nə|ne |necə|nece|hansı|hansi|izah)\b/.test(t)
+    || /(why |rejected|better|difference|grad.?cam|niyə|niye|rədd|fərq|izah)/.test(t);
+}
+
+function answerBrowserQuestion(rawText) {
+  const q = rawText.toLowerCase();
+  const isAz = /(niyə|niye|nə|hansı|hansi|necə|nece|rədd|fərq|trapesiya|fiqur|kvadrat|üçbucaq|dairə|üstəgəl)/.test(q);
+  if (/(reject|unknown|ood|trapezoid|trapesiya|guard|why|niyə|niye|rədd)/.test(q)) {
+    if (lastBrowserAnalysis && !lastBrowserAnalysis.known) {
+      const reasonText = lastBrowserAnalysis.reasons.join("; ");
+      return isAz
+        ? `Naməlum Fiqur Qoruyucusu bu şəkli rədd etdi (CNN təxmini: ${lastBrowserAnalysis.realLabel}): ${reasonText}`
+        : `The Unknown-Shape Guard rejected this drawing (raw CNN guess: ${lastBrowserAnalysis.realLabel}) because: ${reasonText}`;
+    }
+    if (/(trapezoid|trapesiya)/.test(q)) {
+      return isAz
+        ? "4 sinifli CNN trapesiyanı məcburən kvadrat sayır; buna görə 3 siqnallı OOD qoruyucumuz bucaq xətasını, qarşı tərəflərin nisbətini, cVAE bərpa xətasını və CNN məsafəsini yoxlayaraq trapesiyaların 100%-ni rədd edir."
+        : "A closed-world 4-class CNN forces trapezoids into 'square', so our 3-signal OOD Guard checks polygon angles, opposite-side ratios, D4-symmetric cVAE recon, and CNN feature distance — rejecting 100% of trapezoids and 98.9% of 22 unseen shapes.";
+    }
+    if (lastBrowserAnalysis) {
+      return isAz
+        ? `Cari şəkil tanındı: Real-only ${lastBrowserAnalysis.realLabel} (${percent(lastBrowserAnalysis.realConf)}), cVAE ilə ${lastBrowserAnalysis.augLabel} (${percent(lastBrowserAnalysis.augConf)}).`
+        : `The current drawing passed the OOD Guard: Real-only predicts ${lastBrowserAnalysis.realLabel} (${percent(lastBrowserAnalysis.realConf)}), With-cVAE predicts ${lastBrowserAnalysis.augLabel} (${percent(lastBrowserAnalysis.augConf)}).`;
+    }
+  }
+  if (/(grad.?cam|heatmap|attention|looking|baxır)/.test(q)) {
+    return isAz
+      ? "Grad-CAM / LayerCAM son 8×8 konvolyusiya qatında modelin qərarına ən çox təsir edən pikselləri (dairədə qövslər, üçbucaqda künclər, üstəgəldə kəsişmə) işıqlandırır."
+      : "Grad-CAM / LayerCAM highlights the 8×8 final conv-layer regions most supporting each CNN's prediction (curved arcs for circles, corners for triangles/squares, crossing center for plus).";
+  }
+  if (/(yolo|how many|count|detected|neçə|nece|tap)/.test(q)) {
+    if (lastYoloCache) {
+      const conf = parseFloat($("yolo-conf").value);
+      const dets = lastYoloCache.dets.filter((d) => d.score >= conf);
+      return isAz
+        ? `YOLO11n hazırda ${dets.length} fiqur aşkar edib (hədd ≥ ${conf.toFixed(2)}).`
+        : `YOLO11n detected ${dets.length} shape(s) at confidence ≥ ${conf.toFixed(2)}.`;
+    }
+    return isAz
+      ? "YOLO11n detektoru real vərəqlərdə 1.000 mAP@0.5 (0.976 mAP@50-95) və sərbəst səhifələrdə 1.000 mAP@0.5 (0.991 mAP@50-95) nəticə göstərib."
+      : "Our +5 bonus YOLO11n detector achieved 1.000 mAP@0.5 (0.976 mAP@50-95) on held-out real sheets and 1.000 mAP@0.5 (0.991 mAP@50-95) on free-form pages.";
+  }
+  if (/(better|ablation|accuracy|f1|cvae|difference|yaxşı|yaxsi|fərq|ferq|nəticə)/.test(q)) {
+    return isAz
+      ? "İlkin sınaqda Real-only 99.3% (0.993 F1), bulanıq cVAE isə 95.8% verdi. Option 4 ablasiyasında Sharp+Dice Low-β cVAE (β=0.0004, 100 epoch) ilə 3 seed-in hamısında 100.0% dəqiqlik / 1.000 Macro F1 əldə olundu."
+      : "Real-only reached 99.3% Acc (0.993 F1) vs 95.8% with default blurry cVAE; in Option 4 ablation, Sharp+Dice Low-β cVAE (β=0.0004, 100 ep) reached 100.0% Acc / 1.000 Macro F1 across all 3 seeds.";
+  }
+  if (lastBrowserAnalysis) {
+    return isAz
+      ? `Cari nəticə: Real-only ${lastBrowserAnalysis.realLabel} (${percent(lastBrowserAnalysis.realConf)}), cVAE ilə ${lastBrowserAnalysis.augLabel} (${percent(lastBrowserAnalysis.augConf)}). Tam Gemini AI cavabları üçün lokal Streamlit tətbiqini işlədin.`
+      : `Current shape: Real-only ${lastBrowserAnalysis.realLabel} (${percent(lastBrowserAnalysis.realConf)}), With-cVAE ${lastBrowserAnalysis.augLabel} (${percent(lastBrowserAnalysis.augConf)}). For open-ended Gemini AI answers, use the Streamlit app with a free GEMINI_API_KEY.`;
+  }
+  return "";
+}
+
 function parseBrowserVoiceCommand(rawText) {
   const text = rawText.toLowerCase().replace(/[^a-z\u00c0-\u024f\u018f\u0259\s]+/g, " ").replace(/\s+/g, " ").trim();
   if (!text) return null;
+  if (isBrowserQuestion(rawText)) return null;
   const classMap = {
     circle: ["circle", "round", "oval", "daire", "dairə"],
     square: ["square", "box", "kvadrat"],
@@ -761,7 +832,12 @@ function setupBrowserVoice() {
     }
     const cmd = parseBrowserVoiceCommand(cleaned);
     if (!cmd) {
-      showVoiceResult(cleaned, "Command not recognized — try “analyze drawing”, “show triangles”, “detect shapes”, “generate square”, or “open experiment”.", "warn");
+      const answer = answerBrowserQuestion(cleaned);
+      if (answer) {
+        showVoiceResult(cleaned, `AI Answer: ${answer}`, "ok");
+        return;
+      }
+      showVoiceResult(cleaned, "Try a command (“analyze drawing”, “show triangles”, “detect shapes”) or ask a question (“Why was this shape rejected?”, “Which model is better?”).", "warn");
       return;
     }
     const [action, target] = cmd;
