@@ -208,6 +208,40 @@ def test_conversational_voice_qa_routing_and_offline_context():
     assert "100.0%" in text_res.answer or "1.000" in text_res.answer
 
 
+def test_ai_assistant_rich_actions_and_universal_audio_decoding():
+    import subprocess
+    import tempfile
+    import os
+    from shape_lab.voice import _decode_audio, parse_command_with_params
+
+    cmd, params = parse_command_with_params("morph circle to triangle")
+    assert cmd == ("morph", "circle") and params["target_b"] == "triangle"
+
+    cmd, _ = parse_command_with_params("turn off OOD guard")
+    assert cmd == ("toggle_ood", "off")
+
+    cmd, _ = parse_command_with_params("show Grad-CAM")
+    assert cmd == ("toggle_cam", "on")
+
+    cmd, _ = parse_command_with_params("resample style")
+    assert cmd == ("resample", None)
+
+    # Verify PyAV universal decoder reads real WebM/Opus audio (not just 16-bit PCM WAV!)
+    with tempfile.NamedTemporaryFile(suffix=".webm", delete=False) as f:
+        webm_path = f.name
+    try:
+        subprocess.run(
+            ["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=1.0", "-c:a", "libopus", webm_path],
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        decoded = _decode_audio(Path(webm_path).read_bytes())
+        assert decoded.dtype == np.float32 and len(decoded) >= 8000
+        assert float(np.abs(decoded).max()) > 0.80
+    finally:
+        if os.path.exists(webm_path):
+            os.remove(webm_path)
+
+
 class _DummySegment:
     text = "show circles"
 

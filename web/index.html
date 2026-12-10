@@ -20,23 +20,33 @@
     </header>
     <p class="notice" id="package-status" role="status">Loading models in browser…</p>
 
-    <section class="panel voice-panel" aria-label="Voice control">
-      <div class="voice-controls">
-        <button id="voice-start" class="rec-btn start" type="button">🎙 Start Recording</button>
-        <button id="voice-stop" class="rec-btn stop" type="button" disabled>⏹ Stop Recording</button>
-        <select id="voice-lang" class="lang-select" aria-label="Voice language">
-          <option value="en-US">English (en-US)</option>
-          <option value="az-AZ">Azərbaycanca (az-AZ)</option>
-        </select>
-        <span id="voice-live" class="voice-live">Click Start, speak a command (“analyze drawing”, “show triangles”) or ask a question (“Why was this rejected?”, “Which model is better?”), then click Stop.</span>
-      </div>
-      <div id="voice-result" class="voice-result" hidden>
-        <div class="voice-result-head">
-          <strong id="voice-heard"></strong>
-          <button id="voice-clear" class="icon-btn" type="button" title="Clear voice result">✕</button>
+    <section class="panel voice-panel" aria-label="Shape Lab AI Assistant">
+      <div class="assistant-header">
+        <strong>✨ Shape Lab AI Assistant</strong>
+        <div class="assistant-header-right">
+          <select id="voice-lang" class="lang-select" aria-label="Voice language">
+            <option value="en-US">English (en-US)</option>
+            <option value="az-AZ">Azərbaycanca (az-AZ)</option>
+          </select>
+          <button id="voice-clear" class="icon-btn" type="button" title="Clear chat">Clear</button>
         </div>
-        <div id="voice-action" class="voice-result-action"></div>
       </div>
+      <div id="chat-log" class="chat-log" aria-live="polite">
+        <div class="chat-msg bot">Hi! Click <b>🎙 Speak</b> or type below in English or Azerbaijani — try <i>“Why was this shape rejected?”</i>, <i>“Morph circle to triangle”</i>, or <i>“Detect shapes”</i>.</div>
+      </div>
+      <div class="chip-row">
+        <button class="chip" type="button" data-prompt="Analyze drawing">🔍 Analyze</button>
+        <button class="chip" type="button" data-prompt="Why was this shape rejected?">❓ Why rejected?</button>
+        <button class="chip" type="button" data-prompt="Morph circle to triangle">🔀 Morph ○→△</button>
+        <button class="chip" type="button" data-prompt="Detect all shapes">📦 Detect YOLO</button>
+      </div>
+      <form id="chat-form" class="chat-input-row">
+        <input id="chat-text" type="text" placeholder="Ask a question or type a command (EN / AZ)…" autocomplete="off">
+        <button id="voice-start" class="rec-btn start" type="button">🎙 Speak</button>
+        <button id="voice-stop" class="rec-btn stop" type="button" disabled>⏹ Stop</button>
+        <button class="primary" type="submit">Send</button>
+      </form>
+      <div id="voice-live" class="voice-live">Ready — click Speak or type a message.</div>
     </section>
 
     <nav class="tabs" aria-label="Project sections">

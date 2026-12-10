@@ -722,13 +722,15 @@ async function runYolo() {
   }
 }
 
-// --- Global Start / Stop Voice Control with Persistent Visible Result Banner ---
-function showVoiceResult(heard, action, kind = "ok") {
-  const box = $("voice-result");
-  box.className = "voice-result" + (kind === "ok" ? "" : " " + kind);
-  $("voice-heard").textContent = heard ? `Heard: “${heard}”` : "Voice status";
-  $("voice-action").textContent = action;
-  box.hidden = false;
+// --- Shape Lab AI Assistant (Chat + Fixed Start/Stop Voice Input) ---
+function appendChatMessage(role, text, kind = "") {
+  const log = $("chat-log");
+  if (!log) return;
+  const div = document.createElement("div");
+  div.className = "chat-msg " + (role === "user" ? "user" : (kind || "bot"));
+  div.textContent = text;
+  log.append(div);
+  log.scrollTop = log.scrollHeight;
 }
 
 function isBrowserQuestion(rawText) {
@@ -751,7 +753,7 @@ function answerBrowserQuestion(rawText) {
     }
     if (/(trapezoid|trapesiya)/.test(q)) {
       return isAz
-        ? "4 sinifli CNN trapesiyanı məcburən kvadrat sayır; buna görə 3 siqnallı OOD qoruyucumuz bucaq xətasını, qarşı tərəflərin nisbətini, cVAE bərpa xətasını və CNN məsafəsini yoxlayaraq trapesiyaların 100%-ni rədd edir."
+        ? "4 sinifli CNN trapesiyanı məcburən kvadrat sayır; buna görə 3 siqnallı OOD qoruyucumuz bucaq xətasını, qarşı tərəflərin nisbətini, D4 cVAE bərpa xətasını və CNN məsafəsini yoxlayaraq trapesiyaların 100%-ni rədd edir."
         : "A closed-world 4-class CNN forces trapezoids into 'square', so our 3-signal OOD Guard checks polygon angles, opposite-side ratios, D4-symmetric cVAE recon, and CNN feature distance — rejecting 100% of trapezoids and 98.9% of 22 unseen shapes.";
     }
     if (lastBrowserAnalysis) {
@@ -784,28 +786,46 @@ function answerBrowserQuestion(rawText) {
   }
   if (lastBrowserAnalysis) {
     return isAz
-      ? `Cari nəticə: Real-only ${lastBrowserAnalysis.realLabel} (${percent(lastBrowserAnalysis.realConf)}), cVAE ilə ${lastBrowserAnalysis.augLabel} (${percent(lastBrowserAnalysis.augConf)}). Tam Gemini AI cavabları üçün lokal Streamlit tətbiqini işlədin.`
-      : `Current shape: Real-only ${lastBrowserAnalysis.realLabel} (${percent(lastBrowserAnalysis.realConf)}), With-cVAE ${lastBrowserAnalysis.augLabel} (${percent(lastBrowserAnalysis.augConf)}). For open-ended Gemini AI answers, use the Streamlit app with a free GEMINI_API_KEY.`;
+      ? `Cari nəticə: Real-only ${lastBrowserAnalysis.realLabel} (${percent(lastBrowserAnalysis.realConf)}), cVAE ilə ${lastBrowserAnalysis.augLabel} (${percent(lastBrowserAnalysis.augConf)}).`
+      : `Current shape: Real-only ${lastBrowserAnalysis.realLabel} (${percent(lastBrowserAnalysis.realConf)}), With-cVAE ${lastBrowserAnalysis.augLabel} (${percent(lastBrowserAnalysis.augConf)}).`;
   }
   return "";
 }
 
 function parseBrowserVoiceCommand(rawText) {
   const text = rawText.toLowerCase().replace(/[^a-z\u00c0-\u024f\u018f\u0259\s]+/g, " ").replace(/\s+/g, " ").trim();
-  if (!text) return null;
-  if (isBrowserQuestion(rawText)) return null;
+  if (!text || isBrowserQuestion(rawText)) return null;
   const classMap = {
     circle: ["circle", "round", "oval", "daire", "dairə"],
     square: ["square", "box", "kvadrat"],
     triangle: ["triangle", "dry angle", "try and pull", "ucbucaq", "üçbucaq"],
     plus: ["plus", "cross", "pilus", "üstəgəl", "ustegel"],
   };
-  let target = null;
+  const found = [];
   for (const [lbl, words] of Object.entries(classMap)) {
-    if (words.some((w) => text.includes(w))) { target = lbl; break; }
+    let bestPos = Infinity;
+    for (const w of words) {
+      const idx = text.indexOf(w);
+      if (idx !== -1 && idx < bestPos) bestPos = idx;
+    }
+    if (bestPos < Infinity) found.push([bestPos, lbl]);
   }
+  found.sort((a, b) => a[0] - b[0]);
+  const ordered = found.map((x) => x[1]);
+  const target = ordered[0] || null;
+
+  if (/(ood|guard|qoruyucu)/.test(text) && /(turn|toggle|off|on|disable|enable|bağla|aç)/.test(text)) {
+    const state = /(off|disable|bağla)/.test(text) ? "off" : (/(on|enable|aç)/.test(text) ? "on" : "toggle");
+    return ["toggle_ood", state];
+  }
+  if (/(morph|blend|çevir|cevir)/.test(text)) {
+    const a = ordered[0] || "circle";
+    const b = ordered[1] || (a === "square" ? "triangle" : "square");
+    return ["morph", a, b];
+  }
+  if (/(resample|another style|new style|başqa stil)/.test(text)) return ["resample", target];
   if (/(detect|multi|yolo|all shape|count|hamisi|hamısı|tap)/.test(text)) return ["detect", null];
-  if (/(generate|create|morph|studio|yarat)/.test(text)) return ["generate", target];
+  if (/(generate|create|studio|yarat)/.test(text)) return ["generate", target];
   if (/(experiment|ablation|result|metric|nəticə|netice)/.test(text)) return ["experiment", null];
   if (target && /(show|open|gallery|göstər|goster|view|see)/.test(text)) return ["gallery", target];
   if (/(analy|compar|check|predict|classify|yoxla|müqayisə|muqayise)/.test(text)) return ["analyze", null];
@@ -816,101 +836,133 @@ function parseBrowserVoiceCommand(rawText) {
 function setupBrowserVoice() {
   const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
   const startBtn = $("voice-start"), stopBtn = $("voice-stop"), liveEl = $("voice-live");
-  $("voice-clear").addEventListener("click", () => { $("voice-result").hidden = true; });
-  if (!Speech) {
-    startBtn.disabled = true;
-    liveEl.textContent = "Browser speech recognition requires Chrome/Edge. Use the local Streamlit app for Gemini Free STT & offline Whisper.";
-    return;
-  }
-  let rec = null, listening = false, finalTranscript = "", interimTranscript = "";
 
-  async function executeTranscript(text) {
+  async function executePrompt(text, fromVoice = false) {
     const cleaned = text.trim();
     if (!cleaned) {
-      showVoiceResult("", "No clear speech was captured. Click Start, speak clearly, then click Stop.", "warn");
+      appendChatMessage("bot", "No clear speech was captured. Try speaking closer to the mic or typing below.", "warn");
       return;
     }
+    appendChatMessage("user", fromVoice ? `🎙 ${cleaned}` : cleaned);
     const cmd = parseBrowserVoiceCommand(cleaned);
     if (!cmd) {
       const answer = answerBrowserQuestion(cleaned);
       if (answer) {
-        showVoiceResult(cleaned, `AI Answer: ${answer}`, "ok");
-        return;
+        appendChatMessage("bot", answer);
+      } else {
+        appendChatMessage("bot", "Try a command (“Analyze drawing”, “Morph circle to triangle”, “Detect shapes”, “Turn off OOD guard”) or ask a question (“Why was this rejected?”, “Which model is better?”).", "warn");
       }
-      showVoiceResult(cleaned, "Try a command (“analyze drawing”, “show triangles”, “detect shapes”) or ask a question (“Why was this shape rejected?”, “Which model is better?”).", "warn");
       return;
     }
-    const [action, target] = cmd;
+    const [action, target, targetB] = cmd;
     if (action === "analyze") {
       document.querySelector('[data-view="demo"]').click();
       const summary = await analyze();
-      showVoiceResult(cleaned, `Result: Analyzed current shape → ${summary || "done"}`, "ok");
+      appendChatMessage("bot", `⚡ Analyzed current shape → ${summary || "done"}`);
     } else if (action === "detect") {
       document.querySelector('[data-view="detector"]').click();
       const count = await runYolo();
-      showVoiceResult(cleaned, `Result: Opened Multi-shape YOLO → detected ${count} shape(s).`, "ok");
+      appendChatMessage("bot", `⚡ Opened Multi-shape YOLO → detected ${count} shape(s).`);
     } else if (action === "gallery") {
       const cls = target || "circle";
       document.querySelector('[data-view="gallery"]').click();
       $("gallery-choice").value = cls; refreshGallery();
-      showVoiceResult(cleaned, `Result: Opened Generated gallery → ${labelName(cls)}.`, "ok");
-    } else if (action === "generate") {
-      const cls = target || "circle";
+      appendChatMessage("bot", `⚡ Opened Curated gallery → ${labelName(cls)}.`);
+    } else if (action === "generate" || action === "resample") {
+      const cls = target || $("live-a").value || "circle";
       document.querySelector('[data-view="gallery"]').click();
       $("live-a").value = cls; $("morph-alpha").value = "0"; liveSeed++;
+      $("pca-0").value = (Math.sin(liveSeed * 2.1) * 1.5).toFixed(1);
+      $("pca-1").value = (Math.cos(liveSeed * 3.3) * 1.5).toFixed(1);
       await renderLiveCVAE();
-      showVoiceResult(cleaned, `Result: Generated fresh ${labelName(cls)} in Live cVAE Studio.`, "ok");
+      appendChatMessage("bot", `⚡ Generated a fresh ${labelName(cls)} in Live cVAE Studio.`);
+    } else if (action === "morph") {
+      document.querySelector('[data-view="gallery"]').click();
+      $("live-a").value = target; $("live-b").value = targetB; $("morph-alpha").value = "0.5";
+      await renderLiveCVAE();
+      appendChatMessage("bot", `⚡ Opened Class Morphing: ${labelName(target)} → ${labelName(targetB)} (α = 0.50).`);
+    } else if (action === "toggle_ood") {
+      const box = $("ood-toggle");
+      box.checked = target === "on" ? true : (target === "off" ? false : !box.checked);
+      if (models && !$("result").hidden) await analyze();
+      appendChatMessage("bot", `⚡ Unknown-Shape (OOD) Guard turned ${box.checked ? "ON" : "OFF"}.`);
     } else if (action === "experiment") {
       document.querySelector('[data-view="experiment"]').click();
-      showVoiceResult(cleaned, "Result: Opened Experiment & Ablation results.", "ok");
+      appendChatMessage("bot", "⚡ Opened Experiment & Ablation results.");
     }
   }
 
+  $("voice-clear").addEventListener("click", () => {
+    $("chat-log").replaceChildren();
+    appendChatMessage("bot", "Chat cleared! Speak or type a command or question in English or Azerbaijani.");
+  });
+  $("chat-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const input = $("chat-text");
+    const val = input.value.trim();
+    if (!val) return;
+    input.value = "";
+    executePrompt(val, false);
+  });
+  for (const chip of document.querySelectorAll(".chip[data-prompt]")) {
+    chip.addEventListener("click", () => executePrompt(chip.dataset.prompt, false));
+  }
+
+  if (!Speech) {
+    startBtn.disabled = true;
+    liveEl.textContent = "Voice input needs Chrome/Edge here — you can still type or click chips above, or run the local Streamlit app for native mic + Gemini Free AI.";
+    return;
+  }
+
+  let rec = null, listening = false, latestTranscript = "", errored = false;
   startBtn.addEventListener("click", () => {
     if (listening) return;
-    finalTranscript = ""; interimTranscript = "";
+    latestTranscript = ""; errored = false;
     rec = new Speech();
     rec.lang = $("voice-lang").value;
-    rec.continuous = true;
+    rec.continuous = false;
     rec.interimResults = true;
+    rec.maxAlternatives = 1;
     listening = true;
     startBtn.disabled = true;
     stopBtn.disabled = false;
-    liveEl.textContent = "● Listening… speak your command, then click Stop Recording";
+    liveEl.textContent = "● Listening… speak clearly, then pause or click Stop";
     liveEl.classList.add("recording");
 
     rec.onresult = (ev) => {
-      interimTranscript = "";
-      for (let i = ev.resultIndex; i < ev.results.length; i++) {
-        const chunk = ev.results[i][0]?.transcript || "";
-        if (ev.results[i].isFinal) finalTranscript += " " + chunk;
-        else interimTranscript += chunk;
+      // Rebuild cleanly from index 0..length to avoid Chrome duplicate-word bugs
+      const parts = [];
+      for (let i = 0; i < ev.results.length; i++) {
+        const chunk = (ev.results[i][0]?.transcript || "").trim();
+        if (chunk) parts.push(chunk);
       }
-      const preview = (finalTranscript + " " + interimTranscript).trim();
-      if (preview) liveEl.textContent = `● Hearing: “${preview}” — click Stop when done`;
+      latestTranscript = parts.join(" ").trim();
+      if (latestTranscript) liveEl.textContent = `● Hearing: “${latestTranscript}”`;
     };
     rec.onerror = (ev) => {
+      errored = true;
       listening = false;
       startBtn.disabled = false; stopBtn.disabled = true;
       liveEl.classList.remove("recording");
-      liveEl.textContent = "Click Start, speak a command, then click Stop.";
-      showVoiceResult("", `Microphone / speech error (${ev.error || "unknown"}). Check browser mic permissions.`, "err");
+      const reason = ev.error === "not-allowed"
+        ? "Microphone permission was blocked. Allow mic access in your browser address bar."
+        : (ev.error === "no-speech" ? "No speech detected — try speaking closer to the microphone." : `Microphone error (${ev.error || "unknown"}).`);
+      liveEl.textContent = reason;
+      appendChatMessage("bot", reason, "warn");
     };
     rec.onend = () => {
-      const text = (finalTranscript + " " + interimTranscript).trim();
-      const wasListening = listening;
       listening = false;
       startBtn.disabled = false; stopBtn.disabled = true;
       liveEl.classList.remove("recording");
-      liveEl.textContent = "Click Start, speak a command, then click Stop.";
-      if (wasListening || text) executeTranscript(text);
+      liveEl.textContent = "Ready — click Speak or type a message.";
+      if (!errored) executePrompt(latestTranscript, true);
     };
     try { rec.start(); } catch { rec.onerror({ error: "start-failed" }); }
   });
 
   stopBtn.addEventListener("click", () => {
     if (rec && listening) {
-      liveEl.textContent = "Stopping & running command…";
+      liveEl.textContent = "Finishing…";
       try { rec.stop(); } catch {}
     }
   });

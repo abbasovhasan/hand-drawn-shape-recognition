@@ -57,6 +57,10 @@ h1, h2, h3 {letter-spacing: -0.035em;}
 .voice-action {font-size: .92rem; margin-top: .25rem;}
 .voice-answer {font-size: .95rem; line-height: 1.48; margin-top: .38rem; padding: .55rem .75rem; border-radius: .6rem; background: #ffffffcc; border: 1px solid #d5e2fc; color: #13284f;}
 .voice-note {font-size: .82rem; opacity: .86; margin-top: .2rem;}
+.assistant-pill {display: inline-flex; align-items: center; gap: .42rem; font-size: .78rem; font-weight: 650; padding: .24rem .62rem; border-radius: 999px; margin: -.2rem 0 .45rem; border: 1px solid #cde9df; background: #eef9f4; color: #16483e;}
+.assistant-pill i {width: 8px; height: 8px; border-radius: 50%; background: #12a173; display: inline-block;}
+.assistant-pill.offline {border-color: #f3cfa6; background: #fff6ea; color: #75420e;}
+.assistant-pill.offline i {background: #d9822b;}
 .class-scores {width: 100%; border-collapse: collapse; font-size: .94rem; color: #21334f;}
 .class-scores caption {text-align: left; font-weight: 650; padding-bottom: .5rem;}
 .class-scores th, .class-scores td {padding: .44rem .2rem; border-bottom: 1px solid #e3eaf6; text-align: right;}

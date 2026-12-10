@@ -16,12 +16,13 @@ from shape_lab import LABELS, LABEL_NAMES
 
 DEFAULT_GEMINI_MODELS = ("gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.5-flash")
 
-# Domain-biased initial prompt dramatically improves Whisper Tiny accuracy on short commands & questions.
+# Domain-biased initial prompt dramatically improves Whisper Tiny accuracy on commands & questions.
 WHISPER_INITIAL_PROMPT = (
-    "Shape Lab voice commands and questions: analyze drawing, compare models, check shape, "
+    "Shape Lab AI Assistant commands and questions: analyze drawing, compare models, check shape, "
     "show circles, show squares, show triangles, show plus signs, "
     "detect multiple shapes, open detector, generate circle, generate square, "
-    "generate triangle, generate plus, open experiment, show ablation results, "
+    "generate triangle, generate plus, morph circle to triangle, resample style, "
+    "turn off OOD guard, turn on Grad-CAM, open experiment, show ablation results, "
     "why was this shape rejected, which model is better, explain Grad-CAM, "
     "how many shapes were detected, why is a trapezoid rejected, what is the accuracy."
 )
@@ -77,10 +78,11 @@ class VoiceResult:
     engine: str
     note: str = ""
     answer: str = ""
+    params: dict | None = None
 
 
 QUESTION_STARTERS = (
-    "why", "what", "how", "which", "who", "when", "where", "is ", "are ", "does ", "do ", "can ",
+    "why", "what", "how", "which", "who", "when", "where", "is ", "are ", "does ", "do ",
     "explain", "tell me", "describe",
     "niyə", "niye", "nə", "ne ", "necə", "nece", "hansı", "hansi", "kim", "izah", "de ",
 )
@@ -96,27 +98,39 @@ def is_question(text: str) -> bool:
     norm = _normalize_text(raw)
     if any(norm.startswith(s.strip() + " ") or norm == s.strip() for s in QUESTION_STARTERS):
         return True
-    if any(k in norm for k in ("explain", "why ", "rejected", "difference", "better", "grad cam", "gradcam", "niyə", "niye", "izah", "fərq", "ferq")):
+    if any(k in norm for k in ("explain", "why ", "rejected", "difference", "better", "niyə", "niye", "izah", "fərq", "ferq")):
         return True
     return False
 
 
-def describe_command(command: tuple[str, str | None] | None) -> str:
-    """Human-readable summary of the app action executed for a voice command."""
+def describe_command(command: tuple[str, str | None] | None, params: dict | None = None) -> str:
+    """Human-readable summary of the app action executed for an assistant command."""
     if command is None:
-        return "No matching command — try “analyze drawing”, “show triangles”, “detect multiple shapes”, or ask a question like “why was this shape rejected?”."
+        return "Try a command (“analyze drawing”, “morph circle to triangle”, “detect shapes”, “turn off OOD guard”) or ask any question!"
     action, target = command
     cls_name = LABEL_NAMES.get(target, "") if target else ""
     if action == "analyze":
         return "Analyzed current shape on Try a shape"
     if action == "gallery":
-        return f"Opened Generated gallery → {cls_name or 'Circle'}"
+        return f"Opened Curated gallery → {cls_name or 'Circle'}"
     if action == "generate":
         return f"Opened Live cVAE Studio{f' → {cls_name}' if cls_name else ''}"
+    if action == "resample":
+        return "Resampled a fresh Live cVAE style"
+    if action == "morph":
+        other = (params or {}).get("target_b")
+        other_name = LABEL_NAMES.get(other, "Square" if target != "square" else "Triangle")
+        return f"Opened Class Morphing: {cls_name or 'Circle'} → {other_name}"
     if action == "detect":
         return "Opened Multi-shape YOLO detector"
     if action == "experiment":
         return "Opened Experiment & Ablation results"
+    if action == "toggle_ood":
+        state = "ON" if target == "on" else ("OFF" if target == "off" else "toggled")
+        return f"Unknown-Shape (OOD) Guard → {state}"
+    if action == "toggle_cam":
+        state = "ON" if target == "on" else ("OFF" if target == "off" else "toggled")
+        return f"Grad-CAM heatmaps → {state}"
     return f"Executed action: {action}"
 
 
@@ -127,12 +141,26 @@ def _normalize_text(text: str) -> str:
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
-def _detect_class(normalized: str) -> str | None:
-    tokens = normalized.split()
+def _detect_classes_in_order(normalized: str) -> list[str]:
+    """Return distinct shape classes mentioned in order of appearance."""
+    found: list[tuple[int, str]] = []
     for label, words in CLASS_SYNONYMS.items():
+        best_pos = None
         for w in words:
-            if w in normalized:
-                return label
+            pos = normalized.find(w)
+            if pos != -1 and (best_pos is None or pos < best_pos):
+                best_pos = pos
+        if best_pos is not None:
+            found.append((best_pos, label))
+    found.sort(key=lambda item: item[0])
+    return [lbl for _, lbl in found]
+
+
+def _detect_class(normalized: str) -> str | None:
+    ordered = _detect_classes_in_order(normalized)
+    if ordered:
+        return ordered[0]
+    tokens = normalized.split()
     best_label, best_ratio = None, 0.72
     for token in tokens:
         if len(token) < 4:
@@ -148,28 +176,54 @@ def _detect_class(normalized: str) -> str | None:
     return best_label
 
 
-def parse_command(text: str) -> tuple[str, str | None] | None:
-    """Map an English (or Azerbaijani) transcript to an app action."""
+def _parse_toggle_state(normalized: str) -> str:
+    if any(k in normalized for k in ("off", "disable", "hide", "stop", "bağla", "bagla", "söndür", "sondur", "gizlət", "gizlet")):
+        return "off"
+    if any(k in normalized for k in ("on", "enable", "show", "aç", "ac ", "yandır", "yandir", "göstər", "goster")):
+        return "on"
+    return "toggle"
+
+
+def parse_command_with_params(text: str) -> tuple[tuple[str, str | None] | None, dict | None]:
+    """Map an English (or Azerbaijani) utterance to (command, optional params)."""
     normalized = _normalize_text(text)
     if not normalized:
-        return None
+        return None, None
     if normalized in COMMANDS:
-        return COMMANDS[normalized]
+        return COMMANDS[normalized], None
     # Conversational questions should be answered rather than mis-routed into tab switches.
     if is_question(text):
-        return None
+        return None, None
 
-    target_class = _detect_class(normalized)
+    # Settings toggles (OOD guard / Grad-CAM)
+    if any(k in normalized for k in ("ood", "guard", "qoruyucu", "unknown shape")) and any(
+        k in normalized for k in ("turn", "toggle", "enable", "disable", "switch", "off", "on", "bağla", "bagla", "aç", "söndür", "yandır")
+    ):
+        return ("toggle_ood", _parse_toggle_state(normalized)), None
+    if any(k in normalized for k in ("grad cam", "gradcam", "heatmap", "heat map")) and any(
+        k in normalized for k in ("turn", "toggle", "enable", "disable", "show", "hide", "off", "on", "bağla", "bagla", "aç", "göstər", "gizlət")
+    ):
+        return ("toggle_cam", _parse_toggle_state(normalized)), None
+
+    ordered_classes = _detect_classes_in_order(normalized)
+    target_class = ordered_classes[0] if ordered_classes else _detect_class(normalized)
+
+    if any(k in normalized for k in ("morph", "blend", "interpolat", "çevir", "cevir")):
+        cls_a = ordered_classes[0] if len(ordered_classes) >= 1 else "circle"
+        cls_b = ordered_classes[1] if len(ordered_classes) >= 2 else ("square" if cls_a != "square" else "triangle")
+        return ("morph", cls_a), {"target_b": cls_b, "alpha": 0.5}
+    if any(k in normalized for k in ("resample", "another style", "new style", "başqa stil", "baska stil")):
+        return ("resample", target_class), None
     if any(k in normalized for k in ("detect", "multi", "yolo", "all shape", "count", "tap", "hamisi", "hamısı")):
-        return ("detect", None)
-    if any(k in normalized for k in ("generate", "create", "sample", "morph", "studio", "yarat")):
-        return ("generate", target_class)
+        return ("detect", None), None
+    if any(k in normalized for k in ("generate", "create", "sample", "studio", "yarat")):
+        return ("generate", target_class), None
     if any(k in normalized for k in ("experiment", "ablation", "metric", "result", "nəticə", "netice")):
-        return ("experiment", None)
+        return ("experiment", None), None
     if target_class is not None and any(k in normalized for k in ("show", "open", "gallery", "göstər", "goster", "see", "view")):
-        return ("gallery", target_class)
+        return ("gallery", target_class), None
     if any(k in normalized for k in ("analyze", "compare", "check", "predict", "classify", "yoxla", "müqayisə", "muqayise")):
-        return ("analyze", None)
+        return ("analyze", None), None
 
     best_cmd, best_score = None, 0.70
     for phrase, cmd in COMMANDS.items():
@@ -178,10 +232,16 @@ def parse_command(text: str) -> tuple[str, str | None] | None:
             best_score = score
             best_cmd = cmd
     if best_cmd is not None:
-        return best_cmd
+        return best_cmd, None
     if target_class is not None:
-        return ("gallery", target_class)
-    return None
+        return ("gallery", target_class), None
+    return None, None
+
+
+def parse_command(text: str) -> tuple[str, str | None] | None:
+    """Map an English (or Azerbaijani) transcript to an app action."""
+    cmd, _ = parse_command_with_params(text)
+    return cmd
 
 
 def load_voice_model():
@@ -224,30 +284,84 @@ def _encode_wav_16k(samples: np.ndarray) -> bytes:
     return buf.getvalue()
 
 
+def _decode_with_pyav(recording: bytes) -> tuple[np.ndarray, int]:
+    """Universal audio decoder via PyAV (supports WebM/Opus, OGG, MP4/M4A, MP3, 24/32-bit WAV)."""
+    import av
+
+    with av.open(io.BytesIO(recording)) as container:
+        audio_streams = [s for s in container.streams if s.type == "audio"]
+        if not audio_streams:
+            raise ValueError("No audio track found in this recording.")
+        resampler = av.AudioResampler(format="flt", layout="mono", rate=16000)
+        chunks: list[np.ndarray] = []
+        for frame in container.decode(audio_streams[0]):
+            for resampled in resampler.resample(frame):
+                arr = resampled.to_ndarray().reshape(-1).astype(np.float32)
+                if arr.size:
+                    chunks.append(arr)
+        for resampled in resampler.resample(None):
+            arr = resampled.to_ndarray().reshape(-1).astype(np.float32)
+            if arr.size:
+                chunks.append(arr)
+    if not chunks:
+        raise ValueError("The recording contained no audio samples.")
+    return np.concatenate(chunks), 16000
+
+
 def _decode_audio(recording: bytes) -> np.ndarray:
-    if len(recording) > 4_000_000:
-        raise ValueError("Record one command of 15 seconds or less.")
+    """Decode WAV/WebM/OGG/MP4/MP3 recordings into normalized 16 kHz mono float32 audio."""
+    if not recording:
+        raise ValueError("No audio data received. Try recording again.")
+    if len(recording) > 12_000_000:
+        raise ValueError("Recording is too long — keep voice messages under 30 seconds.")
+
+    samples: np.ndarray | None = None
+    rate = 16000
+    # Fast path: standard 16-bit PCM WAV
     try:
         with wave.open(io.BytesIO(recording)) as audio:
             rate = audio.getframerate()
             channels = audio.getnchannels()
-            duration = audio.getnframes() / rate
-            if not 0.25 <= duration <= 15.0:
-                raise ValueError("Record one command between 0.3 and 15 seconds.")
-            if audio.getsampwidth() != 2 or channels not in (1, 2):
-                raise ValueError("Record a fresh clip using the Start / Stop recording buttons.")
-            pcm = np.frombuffer(audio.readframes(audio.getnframes()), dtype="<i2")
-            samples = pcm.reshape(-1, channels).mean(axis=1, dtype=np.float32)
-            rms = float(np.sqrt(np.mean(samples.astype(np.float64) ** 2))) if samples.size else 0.0
-            peak = float(np.abs(samples).max()) if samples.size else 0.0
-            if not samples.size or (rms < 15.0 and peak < 80.0):
-                raise ValueError("No clear speech detected. Check your microphone and speak slightly louder.")
-    except (wave.Error, EOFError, ZeroDivisionError) as error:
-        raise ValueError("This recording could not be read. Click Start Recording and try again.") from error
+            if audio.getsampwidth() == 2 and channels in (1, 2) and rate > 0:
+                pcm = np.frombuffer(audio.readframes(audio.getnframes()), dtype="<i2")
+                if pcm.size:
+                    samples = pcm.reshape(-1, channels).mean(axis=1, dtype=np.float32) / 32768.0
+    except (wave.Error, EOFError, ZeroDivisionError):
+        samples = None
+
+    # Universal fallback: PyAV handles WebM/Opus, OGG, MP4, 32-bit float WAV, etc.
+    if samples is None:
+        try:
+            samples, rate = _decode_with_pyav(recording)
+        except Exception as error:
+            raise ValueError("This recording could not be read. Click the microphone icon and try again.") from error
+
+    duration = len(samples) / float(rate) if rate > 0 else 0.0
+    if duration < 0.20:
+        raise ValueError("Recording was too short (< 0.2s). Click the mic, speak clearly, then stop.")
+    if duration > 30.0:
+        raise ValueError("Recording exceeded 30 seconds. Keep voice messages under 30 seconds.")
+
+    peak = float(np.abs(samples).max()) if samples.size else 0.0
+    rms = float(np.sqrt(np.mean(samples.astype(np.float64) ** 2))) if samples.size else 0.0
+    # Only reject truly dead/muted microphones (< -66 dBFS peak & < -76 dBFS RMS)
+    if not samples.size or (peak < 0.0005 and rms < 0.00015):
+        raise ValueError(
+            "Your microphone captured complete silence. Check your OS/browser mic input selection and volume."
+        )
+
     if rate != 16000:
         positions = np.arange(round(len(samples) * 16000 / rate)) * (rate / 16000)
         samples = np.interp(positions, np.arange(len(samples)), samples).astype(np.float32)
-    return _trim_and_normalize(samples / 32768.0, rate=16000)
+    return _trim_and_normalize(samples, rate=16000)
+
+
+def audio_duration_seconds(recording: bytes) -> float:
+    """Return trimmed audio duration in seconds (0.0 if unreadable)."""
+    try:
+        return len(_decode_audio(recording)) / 16000.0
+    except Exception:
+        return 0.0
 
 
 def validate_audio(recording: bytes) -> None:
@@ -344,62 +458,101 @@ def answer_question_offline(question: str, context: dict | None = None) -> str:
     return ""
 
 
-def parse_gemini_response(raw_text: str) -> tuple[str, tuple[str, str | None] | None, str]:
-    """Parse structured JSON returned by Gemini STT (supports both UI commands and conversational Q&A)."""
+def _parse_gemini_payload(raw_text: str) -> tuple[str, tuple[str, str | None] | None, str, dict | None]:
+    """Parse structured JSON returned by Gemini Assistant (supports commands, toggles, morphing & Q&A)."""
     cleaned = raw_text.strip()
     if cleaned.startswith("```"):
         cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.DOTALL).strip()
     try:
         payload = json.loads(cleaned)
     except json.JSONDecodeError:
-        return cleaned, parse_command(cleaned), ""
+        cmd, params = parse_command_with_params(cleaned)
+        return cleaned, cmd, "", params
     transcript = str(payload.get("transcript", "")).strip()
     action = str(payload.get("action", "")).strip().lower()
     target = payload.get("target_class")
     target = str(target).strip().lower() if target else None
+    target_b = payload.get("target_class_b")
+    target_b = str(target_b).strip().lower() if target_b else None
+    toggle_val = str(payload.get("toggle", "") or "").strip().lower()
     answer = str(payload.get("answer", "") or "").strip()
+
     if target not in LABELS:
         target = None
-    if action in {"analyze", "gallery", "detect", "generate", "experiment"}:
+    if target_b not in LABELS:
+        target_b = None
+
+    if action in {"analyze", "gallery", "detect", "generate", "experiment", "resample"}:
         if action == "gallery" and target is None:
             target = "circle"
-        return transcript, (action, target), answer
+        return transcript, (action, target), answer, None
+    if action == "morph":
+        cls_a = target or "circle"
+        cls_b = target_b or ("square" if cls_a != "square" else "triangle")
+        return transcript, ("morph", cls_a), answer, {"target_b": cls_b, "alpha": 0.5}
+    if action in {"toggle_ood", "toggle_cam"}:
+        state = toggle_val if toggle_val in {"on", "off", "toggle"} else "toggle"
+        return transcript, (action, state), answer, None
     if action in {"question", "answer", "chat"} or answer:
-        return transcript, None, answer
-    return transcript, parse_command(transcript), ""
+        return transcript, None, answer, None
+    cmd, params = parse_command_with_params(transcript)
+    return transcript, cmd, "", params
+
+
+def parse_gemini_response(raw_text: str) -> tuple[str, tuple[str, str | None] | None, str]:
+    """Parse structured JSON returned by Gemini STT (3-tuple compatibility wrapper)."""
+    transcript, cmd, answer, _ = _parse_gemini_payload(raw_text)
+    return transcript, cmd, answer
 
 
 def parse_gemini_json(raw_text: str) -> tuple[str, tuple[str, str | None] | None]:
     """Backward-compatible 2-tuple wrapper around parse_gemini_response."""
-    transcript, command, _ = parse_gemini_response(raw_text)
+    transcript, command, _, _ = _parse_gemini_payload(raw_text)
     return transcript, command
 
 
-def _build_gemini_prompt(context: dict | None = None) -> str:
+def _build_gemini_prompt(context: dict | None = None, history: list[dict] | None = None) -> str:
     ctx_block = ""
     if context:
         ctx_block = (
-            "\nLIVE APP CONTEXT & VERIFIED EXPERIMENT FACTS (use ONLY these facts when answering questions):\n"
+            "\nLIVE APP CONTEXT & VERIFIED EXPERIMENT FACTS (ground all factual claims strictly in this data):\n"
             f"{json.dumps(context, ensure_ascii=False)}\n"
         )
+    hist_block = ""
+    if history:
+        recent = [
+            {"role": m.get("role", "user"), "content": str(m.get("content", ""))[:260]}
+            for m in history[-6:]
+        ]
+        hist_block = f"\nRECENT CONVERSATION HISTORY:\n{json.dumps(recent, ensure_ascii=False)}\n"
     return (
-        "You are the bilingual (English & Azerbaijani) Voice Command Router AND AI Assistant for Shape Lab, "
-        "a hand-drawn shape recognition Deep Learning app (classes: circle, square, triangle, plus; author: Hasan Abbasov).\n"
-        "The user may EITHER:\n"
-        "1) Give a UI command in English or Azerbaijani (e.g., 'analyze drawing', 'compare models', 'show triangles', "
-        "'detect multiple shapes', 'generate a square', 'open experiment', 'şəkli yoxla', 'üçbucaqları göstər', "
-        "'bütün fiqurları tap', 'kvadrat yarat'), OR\n"
-        "2) Ask a conversational question in English or Azerbaijani about the current drawing, why the OOD Guard "
-        "rejected a shape (e.g., trapezoid / trapesiya), model confidence, Grad-CAM, YOLO detections, dataset, or Option 4 cVAE ablation results.\n"
-        f"{ctx_block}\n"
+        "You are Shape Lab AI Assistant — a friendly, knowledgeable bilingual (English & Azerbaijani) AI assistant "
+        "embedded inside Hasan Abbasov's hand-drawn shape recognition Deep Learning app "
+        "(classes: circle, square, triangle, plus).\n"
+        "You can BOTH control the app directly AND hold natural multi-turn conversations in English or Azerbaijani.\n"
+        "Supported app actions:\n"
+        '- "analyze": run CNN + OOD check on the current shape ("analyze drawing", "şəkli yoxla")\n'
+        '- "detect": open Multi-shape YOLO detector and run detection ("detect shapes", "bütün fiqurları tap")\n'
+        '- "gallery": open Curated gallery for target_class ("show triangles", "üçbucaqları göstər")\n'
+        '- "generate": open Live cVAE Studio for target_class ("generate square", "kvadrat yarat")\n'
+        '- "resample": generate a new random cVAE style variation ("resample style", "başqa stil yarat")\n'
+        '- "morph": open Class Morphing from target_class to target_class_b ("morph circle to triangle", "dairəni üçbucağa çevir")\n'
+        '- "experiment": open Experiment & Ablation results ("open experiment", "nəticələri göstər")\n'
+        '- "toggle_ood": turn Unknown-Shape Guard on/off (set toggle="on"|"off"|"toggle")\n'
+        '- "toggle_cam": turn Grad-CAM heatmaps on/off (set toggle="on"|"off"|"toggle")\n'
+        '- "question": answer any question or chat naturally about the current drawing, OOD rejection, Grad-CAM, YOLO, dataset, or Option 4 ablation.\n'
+        f"{ctx_block}{hist_block}\n"
         "Return ONLY one valid JSON object with keys:\n"
-        '{"transcript": "<exact spoken or typed text>", '
-        '"action": "analyze" | "gallery" | "detect" | "generate" | "experiment" | "question" | "unknown", '
-        '"target_class": "circle" | "square" | "triangle" | "plus" | null, '
-        '"answer": "<if action is question, write a clear, accurate 1-3 sentence answer in the SAME language the user used (EN or AZ), grounded in the context above; otherwise empty string>"}\n'
-        "Rules: If the user asks a question (why/what/how/which/explain/niyə/nə/necə/hansı/izah et), set action='question' and write a helpful answer. "
+        '{"transcript": "<exact spoken or typed user text>", '
+        '"action": "analyze"|"gallery"|"detect"|"generate"|"resample"|"morph"|"experiment"|"toggle_ood"|"toggle_cam"|"question", '
+        '"target_class": "circle"|"square"|"triangle"|"plus"|null, '
+        '"target_class_b": "circle"|"square"|"triangle"|"plus"|null, '
+        '"toggle": "on"|"off"|"toggle"|null, '
+        '"answer": "<friendly, concise 1-3 sentence reply in the SAME language the user used (EN or AZ), confirming the action or answering the question from context>"}\n'
+        "Rules: ALWAYS write a helpful natural reply in 'answer' (even when executing a command!). "
+        "If the user asks a question (why/what/how/which/explain/niyə/nə/necə/hansı/izah et), set action='question'. "
         "When replying in Azerbaijani, use clean standard Azerbaijani Latin UTF-8 letters (ə, ö, ü, ğ, ç, ş, ı) with no stray characters from other scripts. "
-        "Do not invent metrics that are not in the context. Return ONLY valid JSON."
+        "Do not invent metrics outside the provided context. Return ONLY valid JSON."
     )
 
 
@@ -409,8 +562,9 @@ def transcribe_gemini(
     *,
     model_name: str | None = None,
     context: dict | None = None,
+    history: list[dict] | None = None,
 ) -> VoiceResult:
-    """Transcribe English or Azerbaijani audio and either route a UI command or answer a question."""
+    """Transcribe English or Azerbaijani audio and respond as a full conversational AI Assistant."""
     samples = _decode_audio(recording)
     clean_wav = _encode_wav_16k(samples)
     if not api_key or not api_key.strip():
@@ -421,7 +575,7 @@ def transcribe_gemini(
     client = genai.Client(api_key=api_key.strip())
     env_model = os.environ.get("SHAPE_GEMINI_MODEL", "").strip()
     candidates = [model_name] if model_name else ([env_model] if env_model else list(DEFAULT_GEMINI_MODELS))
-    prompt = _build_gemini_prompt(context)
+    prompt = _build_gemini_prompt(context, history)
     last_error: Exception | None = None
     for chosen in candidates:
         try:
@@ -432,12 +586,18 @@ def transcribe_gemini(
                     types.Part.from_bytes(data=clean_wav, mime_type="audio/wav"),
                 ],
                 config=types.GenerateContentConfig(
-                    temperature=0.1,
+                    temperature=0.15,
                     response_mime_type="application/json",
                 ),
             )
-            transcript, command, answer = parse_gemini_response(response.text or "")
-            return VoiceResult(transcript=transcript, command=command, engine=f"Gemini ({chosen})", answer=answer)
+            transcript, command, answer, params = _parse_gemini_payload(response.text or "")
+            return VoiceResult(
+                transcript=transcript,
+                command=command,
+                engine=f"Gemini ({chosen})",
+                answer=answer,
+                params=params,
+            )
         except Exception as err:
             last_error = err
     raise last_error or RuntimeError("Gemini transcription failed.")
@@ -449,9 +609,10 @@ def ask_text_assistant(
     engine: str = "auto",
     api_key: str | None = None,
     context: dict | None = None,
+    history: list[dict] | None = None,
     model_name: str | None = None,
 ) -> VoiceResult:
-    """Answer a typed question or route a typed command via Gemini Free Tier or offline fallback."""
+    """Answer a typed message or run an assistant command via Gemini Free Tier or offline fallback."""
     text = question.strip()
     if not text:
         return VoiceResult(transcript="", command=None, engine="Assistant", answer="")
@@ -464,7 +625,7 @@ def ask_text_assistant(
             client = genai.Client(api_key=key)
             env_model = os.environ.get("SHAPE_GEMINI_MODEL", "").strip()
             candidates = [model_name] if model_name else ([env_model] if env_model else list(DEFAULT_GEMINI_MODELS))
-            prompt = _build_gemini_prompt(context) + f"\nUSER INPUT: {text}"
+            prompt = _build_gemini_prompt(context, history) + f"\nUSER MESSAGE: {text}"
             last_error: Exception | None = None
             for chosen in candidates:
                 try:
@@ -472,36 +633,38 @@ def ask_text_assistant(
                         model=chosen,
                         contents=[prompt],
                         config=types.GenerateContentConfig(
-                            temperature=0.1,
+                            temperature=0.15,
                             response_mime_type="application/json",
                         ),
                     )
-                    transcript, command, answer = parse_gemini_response(response.text or "")
+                    transcript, command, answer, params = _parse_gemini_payload(response.text or "")
                     return VoiceResult(
                         transcript=transcript or text,
                         command=command,
                         engine=f"Gemini ({chosen})",
                         answer=answer,
+                        params=params,
                     )
                 except Exception as err:
                     last_error = err
             raise last_error or RuntimeError("Gemini request failed.")
         except Exception as err:
-            cmd = parse_command(text)
-            ans = "" if cmd else answer_question_offline(text, context)
+            cmd, params = parse_command_with_params(text)
+            ans = describe_command(cmd, params) if cmd else answer_question_offline(text, context)
             return VoiceResult(
                 transcript=text,
                 command=cmd,
                 engine="Offline assistant (fallback)",
-                note=f"Gemini API failed ({type(err).__name__}: {str(err)[:80]}); used offline context Q&A.",
+                note=f"Gemini API failed ({type(err).__name__}: {str(err)[:80]}); used offline assistant.",
                 answer=ans,
+                params=params,
             )
-    cmd = parse_command(text)
-    ans = "" if cmd else answer_question_offline(text, context)
+    cmd, params = parse_command_with_params(text)
+    ans = describe_command(cmd, params) if cmd else answer_question_offline(text, context)
     note = ""
     if engine == "gemini" and not key:
-        note = "No GEMINI_API_KEY set — used offline context Q&A. Paste a free key in the sidebar for full Gemini Q&A (EN & AZ)."
-    return VoiceResult(transcript=text, command=cmd, engine="Offline assistant", note=note, answer=ans)
+        note = "No GEMINI_API_KEY set — used offline assistant. Paste a free key in Settings for full Gemini AI (EN & AZ)."
+    return VoiceResult(transcript=text, command=cmd, engine="Offline assistant", note=note, answer=ans, params=params)
 
 
 def transcribe_with_fallback(
@@ -511,30 +674,39 @@ def transcribe_with_fallback(
     api_key: str | None = None,
     whisper_loader=load_voice_model,
     context: dict | None = None,
+    history: list[dict] | None = None,
 ) -> VoiceResult:
-    """Run Gemini Free STT (+ conversational Q&A) when selected/available, falling back cleanly to offline Whisper."""
+    """Run Gemini Free AI Assistant (+ STT) when available, falling back cleanly to offline Whisper + local assistant."""
     key = (os.environ.get("GEMINI_API_KEY", "") if api_key is None else api_key).strip()
     if engine in ("gemini", "auto") and key:
         try:
-            return transcribe_gemini(recording, key, context=context)
+            return transcribe_gemini(recording, key, context=context, history=history)
         except Exception as err:
             text = transcribe(recording, whisper_loader())
-            cmd = parse_command(text)
-            ans = "" if cmd else (answer_question_offline(text, context) if is_question(text) else "")
+            cmd, params = parse_command_with_params(text)
+            ans = describe_command(cmd, params) if cmd else (answer_question_offline(text, context) or describe_command(None))
             return VoiceResult(
                 transcript=text,
                 command=cmd,
                 engine="Whisper Tiny (offline fallback)",
                 note=f"Gemini API failed ({type(err).__name__}: {str(err)[:90]}); fell back to offline Whisper.",
                 answer=ans,
+                params=params,
             )
     note = ""
     if engine == "gemini" and not key:
-        note = "No GEMINI_API_KEY set — used offline Whisper Tiny (EN). Paste a free key in the sidebar for Gemini STT & Q&A (EN & AZ)."
+        note = "No GEMINI_API_KEY set — used offline Whisper Tiny (EN). Paste a free key in Settings for full Gemini AI (EN & AZ)."
     text = transcribe(recording, whisper_loader())
-    cmd = parse_command(text)
-    ans = "" if cmd else (answer_question_offline(text, context) if is_question(text) else "")
-    return VoiceResult(transcript=text, command=cmd, engine="Whisper Tiny (offline)", note=note, answer=ans)
+    cmd, params = parse_command_with_params(text)
+    ans = describe_command(cmd, params) if cmd else (answer_question_offline(text, context) or describe_command(None))
+    return VoiceResult(
+        transcript=text,
+        command=cmd,
+        engine="Whisper Tiny (offline)",
+        note=note,
+        answer=ans,
+        params=params,
+    )
 
 
 if __name__ == "__main__":

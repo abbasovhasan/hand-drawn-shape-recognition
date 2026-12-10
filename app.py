@@ -2,12 +2,12 @@
 
 Features:
 - Side-by-side comparison of Real-only CNN vs. cVAE-augmented CNN (CPU ONNX Runtime)
-- Hybrid 3-signal Unknown-Shape (OOD) Guard rejecting trapezoids (trapesiya) & unseen shapes
+- Hybrid 3-signal Unknown-Shape (OOD) Guard with D4 symmetry rejecting trapezoids & unseen shapes
 - Exact analytical LayerCAM / Grad-CAM explainability overlays for both CNNs
 - +5 Bonus YOLO11n Multi-Shape Object Detector (ONNX Runtime, multi-shape canvas / photo / webcam)
 - Live cVAE Studio (PCA style sliders + smooth class morphing via ONNX decoder) + curated gallery
-- Global Start/Stop Voice Control Bar with live mic meter, free-tier Gemini STT (EN & AZ),
-  automatic offline Whisper Tiny fallback, and a persistent Voice Result Banner across all tabs
+- Docked ✨ Shape Lab AI Assistant (sidebar chat with native Streamlit audio input, multi-turn
+  memory, free-tier Gemini EN & AZ voice/text Q&A, rich app control, and offline Whisper fallback)
 - Live Webcam capture, photo upload (JPG/PNG/HEIC), interactive drawing canvas
 """
 
@@ -34,6 +34,7 @@ from shape_lab.preprocess import ImageInputError, PreparedShape, prepare_shape, 
 from shape_lab.voice import (
     VoiceResult,
     ask_text_assistant,
+    audio_duration_seconds,
     describe_command,
     load_voice_model,
     transcribe_with_fallback,
@@ -75,32 +76,6 @@ WIDE_CANVAS_CSS = CANVAS_CSS.replace(
     "width:min(100%,18rem); height:auto; aspect-ratio:1;",
     "width:100%; height:auto; aspect-ratio:560/360;",
 )
-RECORDER_HTML = """
-<div class="rec-wrap">
-  <div class="rec-controls">
-    <button type="button" class="rec-btn start" data-action="start">🎙 Start Recording</button>
-    <button type="button" class="rec-btn stop" data-action="stop" disabled>⏹ Stop Recording</button>
-    <span class="rec-status" data-role="status">Click Start, speak a command, then click Stop</span>
-  </div>
-  <div class="rec-meter"><div class="rec-meter-fill" data-role="meter"></div></div>
-</div>
-"""
-RECORDER_CSS = """
-.rec-wrap {display:flex; flex-direction:column; gap:.45rem; background:#f2f6ff; border:1px solid #d1def2; border-radius:.75rem; padding:.65rem .8rem;}
-.rec-controls {display:flex; flex-wrap:wrap; align-items:center; gap:.55rem;}
-.rec-btn {font:inherit; font-size:.88rem; font-weight:650; border-radius:.55rem; padding:.45rem .85rem; cursor:pointer; border:1px solid transparent;}
-.rec-btn.start {background:#3158bd; color:#fff;}
-.rec-btn.start:hover:not(:disabled) {background:#23449b;}
-.rec-btn.stop {background:#c6372b; color:#fff;}
-.rec-btn.stop:hover:not(:disabled) {background:#9f271e;}
-.rec-btn:disabled {opacity:.42; cursor:not-allowed;}
-.rec-status {font-size:.86rem; color:#334a70; font-weight:550;}
-.rec-status.live {color:#b82c21; font-weight:700;}
-.rec-meter {width:100%; height:7px; border-radius:999px; background:#dce6f7; overflow:hidden;}
-.rec-meter-fill {height:100%; width:0%; background:linear-gradient(90deg, #3158bd, #0e8a75); transition:width 60ms linear;}
-"""
-
-
 @dataclass(frozen=True)
 class Analysis:
     digest: str
@@ -142,14 +117,6 @@ def wide_canvas_component():
     )
 
 
-@st.cache_resource
-def recorder_component():
-    return st.components.v2.component(
-        "shape_voice_recorder", html=RECORDER_HTML, css=RECORDER_CSS,
-        js=(SOURCE / "recorder.js").read_text(encoding="utf-8"),
-    )
-
-
 def _decode_data_url(data_url: str | None, prefix: str) -> bytes | None:
     if not data_url or not data_url.startswith(prefix):
         return None
@@ -180,40 +147,6 @@ def _default_gemini_key() -> str:
         return ""
 
 
-def _sidebar_settings() -> tuple[str, bool, bool]:
-    with st.sidebar:
-        st.markdown("### Shape Lab Settings")
-        ood_enabled = st.toggle(
-            "Unknown-shape (OOD) guard",
-            value=True,
-            help="Rejects trapezoids (trapesiya), stars, hearts, and random scribbles instead of forcing one of the 4 classes.",
-        )
-        show_cam = st.toggle(
-            "Show Grad-CAM heatmaps",
-            value=True,
-            help="Overlays exact analytical LayerCAM heatmaps showing which strokes drove each CNN.",
-        )
-        st.divider()
-        st.markdown("#### Voice STT (Free)")
-        st.caption(
-            "Paste a free Google AI Studio key for Gemini 3.5 Flash Lite STT (English & Azerbaijani), "
-            "or leave empty for 100% offline Whisper Tiny (English)."
-        )
-        preset = _default_gemini_key()
-        api_key = st.text_input(
-            "Gemini API key (optional, free tier)",
-            value=preset,
-            type="password",
-            placeholder="AIza... (from aistudio.google.com)",
-        )
-        st.divider()
-        st.caption(
-            "Author: **Hasan Abbasov** · Introduction to Deep Learning (Option 2 + Bonus YOLO). "
-            "Trained on 320 reviewed sheet-grouped crops from 58 hand-drawn A4 grids."
-        )
-    return api_key.strip(), ood_enabled, show_cam
-
-
 def _hero() -> None:
     st.html("<style>" + (SOURCE / "style.css").read_text(encoding="utf-8") + "</style>")
     st.html("""
@@ -232,7 +165,7 @@ def _hero() -> None:
 
 
 def _build_voice_context(models: ModelPair, ood_enabled: bool, show_cam: bool) -> dict:
-    """Build a compact factual snapshot of live app state + verified metrics for Gemini Q&A."""
+    """Build a compact factual snapshot of live app state + verified metrics for AI Assistant Q&A."""
     ctx: dict = {
         "active_tab": st.session_state.get("section", SECTIONS[0]),
         "settings": {"ood_guard_enabled": ood_enabled, "grad_cam_enabled": show_cam},
@@ -273,189 +206,260 @@ def _build_voice_context(models: ModelPair, ood_enabled: bool, show_cam: bool) -
     return ctx
 
 
-def _apply_voice_result(result: VoiceResult) -> None:
-    """Persist voice/AI feedback banner and execute any routed UI command."""
-    if result.command is not None:
-        st.session_state.voice_feedback = {
-            "status": "ok",
-            "transcript": result.transcript or "(empty transcript)",
-            "engine": result.engine,
-            "action_text": describe_command(result.command),
-            "answer": result.answer,
-            "note": result.note,
-        }
-        action, target = result.command
-        if action == "analyze":
-            st.session_state.pending_section = SECTIONS[0]
-            st.session_state.pending_voice_analyze = True
-        elif action == "detect":
-            st.session_state.pending_section = SECTIONS[1]
-            st.session_state.pending_voice_detect = True
-        elif action == "gallery":
-            st.session_state.pending_section = SECTIONS[2]
-            st.session_state.pending_gallery_mode = "Curated gallery"
-            if target in LABELS:
-                st.session_state.pending_gallery_class = target
-        elif action == "generate":
-            st.session_state.pending_section = SECTIONS[2]
-            st.session_state.pending_gallery_mode = "Live cVAE Studio"
-            if target in LABELS:
-                st.session_state.pending_live_class = target
-        elif action == "experiment":
-            st.session_state.pending_section = SECTIONS[3]
-        st.rerun()
-        return
+def _ensure_assistant_messages() -> list[dict]:
+    if "assistant_messages" not in st.session_state:
+        st.session_state.assistant_messages = [
+            {
+                "role": "assistant",
+                "content": (
+                    "Hi! I'm **Shape Lab AI**. Click the **microphone** below to speak (or type) in **English or Azerbaijani**.\n\n"
+                    "Try: *“Why was this shape rejected?”*, *“Morph circle to triangle”*, *“Detect all shapes”*, "
+                    "*“Turn off OOD guard”*, or *“Trapesiya niyə rədd edildi?”*"
+                ),
+                "engine": "",
+                "action_badge": "",
+                "note": "",
+            }
+        ]
+    return st.session_state.assistant_messages
 
-    if result.answer:
-        st.session_state.voice_feedback = {
-            "status": "qa",
-            "transcript": result.transcript or "(question)",
-            "engine": result.engine,
-            "action_text": "Conversational AI Answer",
-            "answer": result.answer,
-            "note": result.note,
-        }
-        return
 
-    st.session_state.voice_feedback = {
-        "status": "warn",
-        "transcript": result.transcript or "(empty transcript)",
+def _dispatch_assistant_result(
+    result: VoiceResult,
+    *,
+    voice_sec: float | None = None,
+    fallback_user_text: str = "",
+) -> None:
+    """Append user + assistant bubbles to chat history, queue any UI action, and rerun cleanly."""
+    messages = _ensure_assistant_messages()
+    user_text = (result.transcript or fallback_user_text or "(voice clip)").strip()
+    messages.append({
+        "role": "user",
+        "content": user_text,
+        "voice_sec": voice_sec,
+    })
+
+    badge = describe_command(result.command, result.params) if result.command is not None else ""
+    reply = (result.answer or badge or describe_command(None)).strip()
+    messages.append({
+        "role": "assistant",
+        "content": reply,
+        "action_badge": badge,
         "engine": result.engine,
-        "action_text": describe_command(None),
-        "answer": "",
         "note": result.note,
-    }
+    })
+    # Keep chat compact (welcome + last 24 messages)
+    if len(messages) > 25:
+        st.session_state.assistant_messages = [messages[0], *messages[-24:]]
 
-
-def _process_voice_wav(wav_bytes: bytes, engine: str, gemini_key: str, context: dict) -> None:
-    """Transcribe WAV bytes, persist visible result banner, and route command or display AI answer."""
-    try:
-        validate_audio(wav_bytes)
-        spinner = (
-            "Listening & thinking with Gemini Free STT…"
-            if (engine != "whisper" and gemini_key)
-            else "Transcribing offline with Whisper Tiny…"
-        )
-        with st.spinner(spinner):
-            result = transcribe_with_fallback(
-                wav_bytes,
-                engine=engine,
-                api_key=gemini_key,
-                whisper_loader=get_voice_model,
-                context=context,
-            )
-    except ValueError as err:
-        st.session_state.voice_feedback = {
-            "status": "err",
-            "transcript": "",
-            "engine": "Audio check",
-            "action_text": str(err),
-            "answer": "",
-            "note": "",
-        }
+    if result.command is None:
         return
-    except (OSError, RuntimeError, ImportError) as err:
-        st.session_state.voice_feedback = {
-            "status": "err",
-            "transcript": "",
-            "engine": "Voice unavailable",
-            "action_text": f"Voice transcription is unavailable on this device ({type(err).__name__}).",
-            "answer": "",
-            "note": "",
-        }
-        return
-    _apply_voice_result(result)
+
+    action, target = result.command
+    params = result.params or {}
+    st.session_state.pending_toast = f"✨ {badge}"
+    if action == "analyze":
+        st.session_state.pending_section = SECTIONS[0]
+        st.session_state.pending_voice_analyze = True
+    elif action == "detect":
+        st.session_state.pending_section = SECTIONS[1]
+        st.session_state.pending_voice_detect = True
+    elif action == "gallery":
+        st.session_state.pending_section = SECTIONS[2]
+        st.session_state.pending_gallery_mode = "Curated gallery"
+        if target in LABELS:
+            st.session_state.pending_gallery_class = target
+    elif action == "generate":
+        st.session_state.pending_section = SECTIONS[2]
+        st.session_state.pending_gallery_mode = "Live cVAE Studio"
+        if target in LABELS:
+            st.session_state.pending_live_class = target
+    elif action == "resample":
+        st.session_state.pending_section = SECTIONS[2]
+        st.session_state.pending_gallery_mode = "Live cVAE Studio"
+        if target in LABELS:
+            st.session_state.pending_live_class = target
+        st.session_state.pending_live_resample = True
+    elif action == "morph":
+        st.session_state.pending_section = SECTIONS[2]
+        st.session_state.pending_gallery_mode = "Class Morphing"
+        if target in LABELS:
+            st.session_state.pending_morph_a = target
+        if params.get("target_b") in LABELS:
+            st.session_state.pending_morph_b = params["target_b"]
+        if isinstance(params.get("alpha"), (int, float)):
+            st.session_state.pending_morph_alpha = float(params["alpha"])
+    elif action == "experiment":
+        st.session_state.pending_section = SECTIONS[3]
+    elif action == "toggle_ood":
+        cur = bool(st.session_state.get("ood_enabled", True))
+        st.session_state.pending_ood_enabled = True if target == "on" else (False if target == "off" else not cur)
+    elif action == "toggle_cam":
+        cur = bool(st.session_state.get("show_cam", True))
+        st.session_state.pending_show_cam = True if target == "on" else (False if target == "off" else not cur)
 
 
-def _voice_bar(models: ModelPair, gemini_key: str, ood_enabled: bool, show_cam: bool) -> None:
-    """Global Start/Stop Voice Control + Conversational AI Q&A Bar visible across all tabs."""
-    with st.container(border=True):
-        top_left, top_right = st.columns([1.45, 1.0], gap="medium")
-        with top_left:
-            st.markdown("**Voice Control & AI Assistant (Start / Stop · EN / AZ)**")
-            clip_res = recorder_component()(
-                key="global_voice_recorder",
-                default={"clip": None},
-                on_clip_change=lambda: None,
-            )
-        with top_right:
-            engine_label = st.radio(
-                "Speech & Q&A engine",
-                ["Auto (Gemini if key set, else Whisper)", "Gemini Free STT & Q&A (EN / AZ)", "Whisper Tiny (Offline EN)"],
-                key="voice_engine_choice",
-            )
-            st.caption(
-                "Commands: “analyze drawing”, “show triangles”, “detect multiple shapes”, “generate square” · "
-                "Ask anything (EN/AZ): “Why was this shape rejected?”, “Which model is better?”, "
-                "“Bu fiqur niyə rədd edildi?”, “Trapesiya niyə kvadrat sayılmır?”"
-            )
-        engine = (
-            "auto" if engine_label.startswith("Auto")
-            else ("gemini" if engine_label.startswith("Gemini") else "whisper")
-        )
-        context = _build_voice_context(models, ood_enabled, show_cam)
+def _sidebar_assistant(models: ModelPair) -> tuple[bool, bool]:
+    """Docked Shape Lab AI Assistant (native voice + text chat, multi-turn memory) + compact Settings."""
+    # Apply any voice-triggered toggle changes BEFORE instantiating widgets
+    st.session_state.setdefault("ood_enabled", True)
+    st.session_state.setdefault("show_cam", True)
+    st.session_state.setdefault("gemini_api_key", _default_gemini_key())
+    st.session_state.setdefault("voice_engine_choice", "Auto (Gemini if key set, else Whisper)")
+    if "pending_ood_enabled" in st.session_state:
+        st.session_state["ood_enabled"] = st.session_state.pop("pending_ood_enabled")
+    if "pending_show_cam" in st.session_state:
+        st.session_state["show_cam"] = st.session_state.pop("pending_show_cam")
 
-        # Process brand-new Start/Stop clip automatically
-        clip = clip_res.clip if hasattr(clip_res, "clip") else None
-        if isinstance(clip, dict) and clip.get("seq") and clip.get("seq") != st.session_state.get("last_voice_seq"):
-            st.session_state.last_voice_seq = clip["seq"]
-            wav_bytes = _decode_data_url(clip.get("wav"), "data:audio/wav;base64,")
-            if wav_bytes is not None:
-                _process_voice_wav(wav_bytes, engine, gemini_key, context)
+    ood_enabled = bool(st.session_state["ood_enabled"])
+    show_cam = bool(st.session_state["show_cam"])
+    gemini_key = str(st.session_state.get("gemini_api_key", "")).strip()
+    engine_label = str(st.session_state.get("voice_engine_choice", "Auto"))
+    engine = (
+        "auto" if engine_label.startswith("Auto")
+        else ("gemini" if engine_label.startswith("Gemini") else "whisper")
+    )
 
-        # Persistent Voice & AI Result Banner (stays visible after tab switches & reruns!)
-        fb = st.session_state.get("voice_feedback")
-        if fb:
-            b_col, x_col = st.columns([11, 1])
-            with b_col:
-                st_type = fb["status"]
-                cls = (
-                    " qa" if st_type == "qa"
-                    else ("" if st_type == "ok" else (" warn" if st_type == "warn" else " err"))
-                )
-                prefix = "Asked" if st_type == "qa" else "Heard"
-                quote = f"{prefix}: “{escape(fb['transcript'])}”" if fb["transcript"] else "Voice status"
-                answer_html = f'<div class="voice-answer">{escape(fb["answer"])}</div>' if fb.get("answer") else ""
-                action_html = (
-                    f'<div class="voice-action"><b>Result:</b> {escape(fb["action_text"])}</div>'
-                    if st_type != "qa" else ""
-                )
-                note_html = f'<div class="voice-note">{escape(fb["note"])}</div>' if fb.get("note") else ""
-                st.html(f"""
-                <div class="voice-banner{cls}">
-                  <div class="voice-banner-top">
-                    <span class="voice-quote">{quote}</span>
-                    <span class="voice-engine">{escape(fb['engine'])}</span>
-                  </div>
-                  {action_html}
-                  {answer_html}
-                  {note_html}
-                </div>
-                """)
-            with x_col:
-                if st.button("✕", key="dismiss_voice_banner", help="Clear voice result"):
-                    st.session_state.pop("voice_feedback", None)
-                    st.rerun()
-
-        # Compact typed Q&A + native mic fallback
-        with st.form("text_assistant_form", clear_on_submit=True, border=False):
-            q_col, btn_col = st.columns([5.2, 1.0])
-            typed_q = q_col.text_input(
-                "Ask a question or type a command",
-                placeholder="Or type a question in EN/AZ (e.g., Why was this shape rejected? / Hansı model daha yaxşıdır?)",
-                label_visibility="collapsed",
-            )
-            submitted = btn_col.form_submit_button("Ask AI", width="stretch")
-        if submitted and typed_q.strip():
-            with st.spinner("Thinking…"):
-                res = ask_text_assistant(typed_q, engine=engine, api_key=gemini_key, context=context)
-            _apply_voice_result(res)
+    with st.sidebar:
+        head_l, head_r = st.columns([3.4, 1.0])
+        head_l.markdown("### ✨ AI Assistant")
+        if head_r.button("Clear", key="clear_assistant_chat", help="Clear chat history", width="stretch"):
+            st.session_state.pop("assistant_messages", None)
             st.rerun()
 
-        with st.expander("Alternative microphone input (Streamlit native recorder)", expanded=False):
-            native = st.audio_input("Record audio clip", sample_rate=16000, key="fallback_audio_input")
-            if st.button("Transcribe native clip", disabled=native is None) and native is not None:
-                _process_voice_wav(native.getvalue(), engine, gemini_key, context)
+        using_gemini = bool(gemini_key) and engine != "whisper"
+        status_cls = "online" if using_gemini else "offline"
+        status_txt = "Gemini Free AI · EN & AZ" if using_gemini else "Offline Whisper + Local AI · EN"
+        st.html(f'<div class="assistant-pill {status_cls}"><i></i>{status_txt}</div>')
+
+        messages = _ensure_assistant_messages()
+        with st.container(height=340, border=True):
+            for msg in messages:
+                with st.chat_message(msg["role"]):
+                    if msg["role"] == "user" and msg.get("voice_sec"):
+                        st.caption(f"🎙 Voice ({msg['voice_sec']:.1f}s)")
+                    st.markdown(msg["content"])
+                    if msg.get("action_badge"):
+                        st.caption(f"⚡ {msg['action_badge']}")
+                    if msg.get("note"):
+                        st.caption(f"ℹ️ {msg['note']}")
+                    elif msg.get("engine"):
+                        st.caption(msg["engine"])
+
+        # One-click quick prompt chips
+        qc1, qc2 = st.columns(2)
+        quick_prompt: str | None = None
+        if qc1.button("🔍 Analyze", key="qp_analyze", width="stretch"):
+            quick_prompt = "Analyze drawing"
+        if qc2.button("❓ Why rejected?", key="qp_why", width="stretch"):
+            quick_prompt = "Why was this shape rejected?"
+        qc3, qc4 = st.columns(2)
+        if qc3.button("🔀 Morph ○→△", key="qp_morph", width="stretch"):
+            quick_prompt = "Morph circle to triangle"
+        if qc4.button("📦 Detect YOLO", key="qp_yolo", width="stretch"):
+            quick_prompt = "Detect all shapes"
+
+        # Official Streamlit 1.68 native voice + text chat input (Start/Stop + live waveform!)
+        chat_val = st.chat_input(
+            "Ask or click mic to speak (EN / AZ)…",
+            accept_audio=True,
+            audio_sample_rate=16000,
+            key="assistant_chat_input",
+        )
+
+        context = _build_voice_context(models, ood_enabled, show_cam)
+        history = [{"role": m["role"], "content": m["content"]} for m in messages[1:]]
+
+        if chat_val is not None:
+            audio_file = getattr(chat_val, "audio", None)
+            typed_text = (getattr(chat_val, "text", "") if not isinstance(chat_val, str) else chat_val).strip()
+            if audio_file is not None:
+                raw_audio = audio_file.getvalue()
+                try:
+                    validate_audio(raw_audio)
+                    dur = audio_duration_seconds(raw_audio)
+                    spinner = "Listening & thinking with Gemini…" if using_gemini else "Transcribing offline with Whisper…"
+                    with st.spinner(spinner):
+                        res = transcribe_with_fallback(
+                            raw_audio,
+                            engine=engine,
+                            api_key=gemini_key,
+                            whisper_loader=get_voice_model,
+                            context=context,
+                            history=history,
+                        )
+                    _dispatch_assistant_result(res, voice_sec=dur)
+                except ValueError as err:
+                    messages.append({"role": "user", "content": "(voice clip)", "voice_sec": 0.0})
+                    messages.append({
+                        "role": "assistant",
+                        "content": f"Couldn't process that recording: {err}",
+                        "engine": "Microphone check",
+                        "action_badge": "",
+                        "note": "",
+                    })
+                except (OSError, RuntimeError, ImportError) as err:
+                    messages.append({
+                        "role": "assistant",
+                        "content": f"Voice transcription is unavailable on this device ({type(err).__name__}).",
+                        "engine": "Voice unavailable",
+                        "action_badge": "",
+                        "note": "",
+                    })
+                st.rerun()
+            elif typed_text:
+                with st.spinner("Thinking…"):
+                    res = ask_text_assistant(
+                        typed_text,
+                        engine=engine,
+                        api_key=gemini_key,
+                        context=context,
+                        history=history,
+                    )
+                _dispatch_assistant_result(res, fallback_user_text=typed_text)
+                st.rerun()
+        elif quick_prompt:
+            with st.spinner("Thinking…"):
+                res = ask_text_assistant(
+                    quick_prompt,
+                    engine=engine,
+                    api_key=gemini_key,
+                    context=context,
+                    history=history,
+                )
+            _dispatch_assistant_result(res, fallback_user_text=quick_prompt)
+            st.rerun()
+
+        st.divider()
+        with st.expander("⚙️ Settings & Free API Key", expanded=False):
+            ood_enabled = st.toggle(
+                "Unknown-shape (OOD) guard",
+                key="ood_enabled",
+                help="Rejects trapezoids (trapesiya), stars, hearts, and random scribbles instead of forcing one of the 4 classes.",
+            )
+            show_cam = st.toggle(
+                "Show Grad-CAM heatmaps",
+                key="show_cam",
+                help="Overlays exact analytical LayerCAM heatmaps showing which strokes drove each CNN.",
+            )
+            st.radio(
+                "Speech & AI engine",
+                ["Auto (Gemini if key set, else Whisper)", "Gemini Free AI (EN / AZ)", "Whisper Tiny (Offline EN)"],
+                key="voice_engine_choice",
+            )
+            st.text_input(
+                "Gemini API key (optional, free tier)",
+                key="gemini_api_key",
+                type="password",
+                placeholder="AIza... (from aistudio.google.com)",
+                help="Free key from aistudio.google.com enables Gemini 3.5 Flash Lite voice & chat in English & Azerbaijani.",
+            )
+            st.caption(
+                "Author: **Hasan Abbasov** · Introduction to Deep Learning (Option 2 + Bonus YOLO). "
+                "320 reviewed crops from 58 hand-drawn A4 grids."
+            )
+
+    return bool(ood_enabled), bool(show_cam)
 
 
 def _image_input() -> tuple[bytes | None, str]:
@@ -566,16 +570,19 @@ def _play(models: ModelPair, ood_enabled: bool, show_cam: bool) -> None:
                         ood = models.assess_ood(crop, preds)
                         result = Analysis(digest, crop, preds, ood)
                         st.session_state.analysis = result
-                    if voice_analyze and "voice_feedback" in st.session_state:
-                        fb = st.session_state.voice_feedback
-                        if ood_enabled and not result.ood.known:
-                            fb["action_text"] = f"Analyzed drawing → Unknown shape ({result.ood.reasons[0]})"
-                        else:
-                            p1, p2 = result.predictions["real_only"], result.predictions["augmented"]
-                            fb["action_text"] = (
-                                f"Analyzed drawing → Real only: {LABEL_NAMES[p1.label]} ({p1.confidence:.0%}), "
-                                f"With cVAE: {LABEL_NAMES[p2.label]} ({p2.confidence:.0%})"
-                            )
+                    if voice_analyze and st.session_state.get("assistant_messages"):
+                        last_msg = st.session_state.assistant_messages[-1]
+                        if last_msg.get("role") == "assistant":
+                            if ood_enabled and not result.ood.known:
+                                summary = f"Result: **Unknown shape** — {result.ood.reasons[0]}"
+                            else:
+                                p1, p2 = result.predictions["real_only"], result.predictions["augmented"]
+                                summary = (
+                                    f"Result: Real-only predicts **{LABEL_NAMES[p1.label]}** ({p1.confidence:.0%}), "
+                                    f"With-cVAE predicts **{LABEL_NAMES[p2.label]}** ({p2.confidence:.0%})."
+                                )
+                            if summary not in last_msg["content"]:
+                                last_msg["content"] = f"{last_msg['content']}\n\n{summary}"
                 except ImageInputError as error:
                     st.warning(str(error))
             if result is None:
@@ -671,6 +678,13 @@ def _multi_shape_detector(models: ModelPair) -> None:
                         "counts": {lbl: counts[lbl] for lbl in LABELS if counts[lbl]},
                         "conf": float(conf),
                     }
+                    if voice_detect and st.session_state.get("assistant_messages"):
+                        last_msg = st.session_state.assistant_messages[-1]
+                        if last_msg.get("role") == "assistant":
+                            parts = ", ".join(f"{counts[lbl]} {LABEL_NAMES[lbl]}" for lbl in LABELS if counts[lbl])
+                            summary = f"Detected **{len(dets)}** shape(s) ({parts or 'none'}) at conf ≥ {conf:.2f}."
+                            if summary not in last_msg["content"]:
+                                last_msg["content"] = f"{last_msg['content']}\n\n{summary}"
                     badges = "".join(
                         f'<span class="count-badge">{LABEL_NAMES[lbl]}: {counts[lbl]}</span>'
                         for lbl in LABELS
@@ -756,13 +770,22 @@ def _gallery(models: ModelPair) -> None:
         return
 
     if sub == "Class Morphing" and models.live_cvae is not None:
+        st.session_state.setdefault("morph_a", LABELS[0])
+        st.session_state.setdefault("morph_b", LABELS[1])
+        st.session_state.setdefault("morph_alpha", 0.5)
+        if "pending_morph_a" in st.session_state:
+            st.session_state["morph_a"] = st.session_state.pop("pending_morph_a")
+        if "pending_morph_b" in st.session_state:
+            st.session_state["morph_b"] = st.session_state.pop("pending_morph_b")
+        if "pending_morph_alpha" in st.session_state:
+            st.session_state["morph_alpha"] = st.session_state.pop("pending_morph_alpha")
         left, right = st.columns([1.0, 1.0], gap="medium")
         with left:
             with st.container(border=True):
                 c1, c2 = st.columns(2)
-                cls_a = c1.selectbox("Start shape (α = 0)", LABELS, index=0, format_func=LABEL_NAMES.get)
-                cls_b = c2.selectbox("End shape (α = 1)", LABELS, index=1, format_func=LABEL_NAMES.get)
-                alpha = st.slider("Morph interpolation (α)", 0.0, 1.0, 0.5, 0.05)
+                cls_a = c1.selectbox("Start shape (α = 0)", LABELS, format_func=LABEL_NAMES.get, key="morph_a")
+                cls_b = c2.selectbox("End shape (α = 1)", LABELS, format_func=LABEL_NAMES.get, key="morph_b")
+                alpha = st.slider("Morph interpolation (α)", min_value=0.0, max_value=1.0, step=0.05, key="morph_alpha")
                 morph_seed = st.number_input("Latent style seed", min_value=0, max_value=999, value=0, step=1)
         display, crop = models.live_cvae.morph(cls_a, cls_b, alpha, seed=int(morph_seed))
         preds = models.predict(PreparedShape(display.convert("RGB"), crop, None))
@@ -869,15 +892,16 @@ def _experiment(models: ModelPair) -> None:
 
 
 def main() -> None:
-    st.set_page_config(page_title="Shape Lab", layout="wide")
-    gemini_key, ood_enabled, show_cam = _sidebar_settings()
+    st.set_page_config(page_title="Shape Lab", layout="wide", initial_sidebar_state="expanded")
     _hero()
     try:
         models = load_models(BUNDLE, (BUNDLE / "bundle.json").stat().st_mtime_ns)
     except (FileNotFoundError, ValueError, KeyError) as err:
         st.error(f"The model bundle could not be loaded ({err}). Export the classifiers and try again.")
         return
-    _voice_bar(models, gemini_key, ood_enabled, show_cam)
+    ood_enabled, show_cam = _sidebar_assistant(models)
+    if toast_msg := st.session_state.pop("pending_toast", None):
+        st.toast(toast_msg)
     if "pending_section" in st.session_state:
         st.session_state["section"] = st.session_state.pop("pending_section")
     section = st.radio("Project section", SECTIONS, key="section", horizontal=True, label_visibility="collapsed")
