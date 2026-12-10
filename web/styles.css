@@ -49,7 +49,7 @@ select,input[type="file"] {width:100%; max-width:28rem; padding:.55rem .7rem; co
 .voice-panel {margin:.75rem 0 .25rem; padding:.85rem 1.05rem; background:#f8fbff;}
 .assistant-header {display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.5rem; margin-bottom:.55rem;}
 .assistant-header-right {display:flex; align-items:center; gap:.45rem;}
-.chat-log {max-height:11.5rem; overflow-y:auto; display:flex; flex-direction:column; gap:.45rem; padding:.55rem .65rem; background:#fff; border:1px solid #d7e3f5; border-radius:.68rem; margin-bottom:.55rem;}
+.chat-log {min-height:11rem; max-height:20rem; overflow-y:auto; display:flex; flex-direction:column; gap:.45rem; padding:.75rem .85rem; background:#fff; border:1px solid #d7e3f5; border-radius:.68rem; margin-bottom:.65rem;}
 .chat-msg {max-width:92%; padding:.48rem .72rem; border-radius:.65rem; font-size:.9rem; line-height:1.4;}
 .chat-msg.user {align-self:flex-end; background:#3158bd; color:#fff; border-bottom-right-radius:.2rem;}
 .chat-msg.bot {align-self:flex-start; background:#eef4ff; color:#183264; border:1px solid #d5e2fc; border-bottom-left-radius:.2rem;}

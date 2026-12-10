@@ -27,6 +27,7 @@ let cvaeRecon = null;
 let cvaeDecoder = null;
 let yoloSession = null;
 let lastYoloCache = null; // { source, sw, sh, scale, padX, padY, nAnchors, vals }
+let lastYoloSummary = null; // { total, counts, conf }
 let bundle;
 let oodCalibration = null;
 let cvaePca = null;
@@ -457,46 +458,54 @@ async function assessBrowserOOD(label, tensorData, features, minConf, geomArgs) 
   const clsCal = oodCalibration?.classes?.[label];
   const views = (cvaeRecon || (features && clsCal?.centroid)) ? dihedralViews32(tensorData) : [];
   if (cvaeRecon && clsCal) {
-    const cond = new Float32Array(4);
-    cond[labels.indexOf(label)] = 1;
-    const condTensor = new ort.Tensor("float32", cond, [1, 4]);
-    let bestErr = Infinity;
-    for (const v of views) {
-      const out = await cvaeRecon.run({
-        image: new ort.Tensor("float32", v, [1, 1, 32, 32]),
-        condition: condTensor,
-      });
-      const rec = out.reconstruction.data;
-      let sum = 0;
-      for (let i = 0; i < v.length; i++) {
-        const w = v[i] > 0.2 ? 3.0 : 1.0;
-        const d = v[i] - rec[i];
-        sum += d * d * w;
+    try {
+      const cond = new Float32Array(4);
+      cond[labels.indexOf(label)] = 1;
+      const condTensor = new ort.Tensor("float32", cond, [1, 4]);
+      let bestErr = Infinity;
+      for (const v of views) {
+        const out = await cvaeRecon.run({
+          image: new ort.Tensor("float32", v, [1, 1, 32, 32]),
+          condition: condTensor,
+        });
+        const rec = out.reconstruction.data;
+        let sum = 0;
+        for (let i = 0; i < v.length; i++) {
+          const w = v[i] > 0.2 ? 3.0 : 1.0;
+          const d = v[i] - rec[i];
+          sum += d * d * w;
+        }
+        const err = sum / v.length;
+        if (err < bestErr) bestErr = err;
       }
-      const err = sum / v.length;
-      if (err < bestErr) bestErr = err;
+      diag.push(`cVAE recon ${bestErr.toFixed(3)} / ${clsCal.reconstruction.toFixed(3)}`);
+      if (bestErr > clsCal.reconstruction) statFlags++;
+    } catch (err) {
+      console.warn("Optional cVAE recon OOD check skipped:", err);
     }
-    diag.push(`cVAE recon ${bestErr.toFixed(3)} / ${clsCal.reconstruction.toFixed(3)}`);
-    if (bestErr > clsCal.reconstruction) statFlags++;
   }
-  if (features && clsCal?.centroid) {
-    let nc = 0;
-    for (let i = 0; i < clsCal.centroid.length; i++) nc += clsCal.centroid[i] * clsCal.centroid[i];
-    const normC = Math.sqrt(nc);
-    let bestDist = Infinity;
-    for (const v of views) {
-      const out = await models.base.run({ image: new ort.Tensor("float32", v, [1, 1, 32, 32]) });
-      const feat = out.features?.data || features;
-      let dot = 0, nf = 0;
-      for (let i = 0; i < feat.length; i++) {
-        dot += feat[i] * clsCal.centroid[i];
-        nf += feat[i] * feat[i];
+  if (features && clsCal?.centroid && models?.[0]) {
+    try {
+      let nc = 0;
+      for (let i = 0; i < clsCal.centroid.length; i++) nc += clsCal.centroid[i] * clsCal.centroid[i];
+      const normC = Math.sqrt(nc);
+      let bestDist = Infinity;
+      for (const v of views) {
+        const out = await models[0].run({ image: new ort.Tensor("float32", v, [1, 1, 32, 32]) });
+        const feat = out.features?.data || features;
+        let dot = 0, nf = 0;
+        for (let i = 0; i < feat.length; i++) {
+          dot += feat[i] * clsCal.centroid[i];
+          nf += feat[i] * feat[i];
+        }
+        const dist = 1 - dot / Math.max(Math.sqrt(nf) * normC, 1e-8);
+        if (dist < bestDist) bestDist = dist;
       }
-      const dist = 1 - dot / Math.max(Math.sqrt(nf) * normC, 1e-8);
-      if (dist < bestDist) bestDist = dist;
+      diag.push(`CNN feat dist ${bestDist.toFixed(2)} / ${clsCal.feature_distance.toFixed(2)}`);
+      if (bestDist > clsCal.feature_distance) statFlags++;
+    } catch (err) {
+      console.warn("Optional CNN feature-distance OOD check skipped:", err);
     }
-    diag.push(`CNN feat dist ${bestDist.toFixed(2)} / ${clsCal.feature_distance.toFixed(2)}`);
-    if (bestDist > clsCal.feature_distance) statFlags++;
   }
   if (oodCalibration?.confidence && minConf < oodCalibration.confidence) statFlags++;
   if (statFlags >= 2) {
@@ -537,7 +546,10 @@ async function analyze() {
     }));
     const minConf = Math.min(predictions[0][top[0]], predictions[1][top[1]]);
     const baseFeats = outputs[0].features?.data ?? null;
-    const ood = await assessBrowserOOD(labels[top[0]], geom.tensorData, baseFeats, minConf, geom);
+    const oodOn = $("ood-toggle").checked;
+    const ood = oodOn
+      ? await assessBrowserOOD(labels[top[0]], geom.tensorData, baseFeats, minConf, geom)
+      : { known: true, reasons: [], diag: "" };
     lastBrowserAnalysis = {
       realLabel: labelName(labels[top[0]]),
       realConf: predictions[0][top[0]],
@@ -549,14 +561,15 @@ async function analyze() {
     };
     $("ood-diag").textContent = ood.diag ? "OOD signals — " + ood.diag : "";
     let summaryText;
-    if ($("ood-toggle").checked && !ood.known) {
+    if (oodOn && !ood.known) {
       status("⚠ Unknown shape — not a circle, square, triangle, or plus (raw CNN scores shown below).", "unknown");
       $("ood-reasons").replaceChildren(...ood.reasons.map((r) => { const li = document.createElement("li"); li.textContent = r; return li; }));
       $("ood-reasons").hidden = false;
       summaryText = `Unknown shape (${ood.reasons[0]})`;
     } else {
       const same = top[0] === top[1];
-      status(same ? "Both models predict the same shape · Passed OOD Guard." : "Predicted labels differ.", same ? "ok" : "mismatch");
+      const guardSuffix = oodOn ? " · Passed OOD Guard." : " · OOD Guard off.";
+      status((same ? "Both models predict the same shape" : "Predicted labels differ") + guardSuffix, same ? "ok" : "mismatch");
       summaryText = `Real only: ${labelName(labels[top[0]])} (${percent(predictions[0][top[0]])}), With cVAE: ${labelName(labels[top[1]])} (${percent(predictions[1][top[1]])})`;
     }
     $("result").hidden = false;
@@ -669,6 +682,7 @@ function drawYoloFromCache() {
       const s = document.createElement("span"); s.className = "count-badge"; s.textContent = t; return s;
     })
   );
+  lastYoloSummary = { total: keep.length, counts, conf: confThr };
   $("yolo-status").textContent = `Detected ${keep.length} shape(s) on-device with YOLO11n (conf ≥ ${confThr.toFixed(2)}).`;
   $("yolo-status").className = "result-status ok";
   return keep.length;
@@ -768,12 +782,11 @@ function answerBrowserQuestion(rawText) {
       : "Grad-CAM / LayerCAM highlights the 8×8 final conv-layer regions most supporting each CNN's prediction (curved arcs for circles, corners for triangles/squares, crossing center for plus).";
   }
   if (/(yolo|how many|count|detected|neçə|nece|tap)/.test(q)) {
-    if (lastYoloCache) {
-      const conf = parseFloat($("yolo-conf").value);
-      const dets = lastYoloCache.dets.filter((d) => d.score >= conf);
+    if (lastYoloSummary) {
+      const breakdown = labels.filter((l) => lastYoloSummary.counts[l]).map((l) => `${lastYoloSummary.counts[l]} ${labelName(l)}`).join(", ");
       return isAz
-        ? `YOLO11n hazırda ${dets.length} fiqur aşkar edib (hədd ≥ ${conf.toFixed(2)}).`
-        : `YOLO11n detected ${dets.length} shape(s) at confidence ≥ ${conf.toFixed(2)}.`;
+        ? `YOLO11n hazırda ${lastYoloSummary.total} fiqur aşkar edib (${breakdown || "yoxdur"}, hədd ≥ ${lastYoloSummary.conf.toFixed(2)}).`
+        : `YOLO11n detected ${lastYoloSummary.total} shape(s) (${breakdown || "none"}) at confidence ≥ ${lastYoloSummary.conf.toFixed(2)}.`;
     }
     return isAz
       ? "YOLO11n detektoru real vərəqlərdə 1.000 mAP@0.5 (0.976 mAP@50-95) və sərbəst səhifələrdə 1.000 mAP@0.5 (0.991 mAP@50-95) nəticə göstərib."
@@ -1158,7 +1171,8 @@ async function start() {
     ]);
     renderMetrics(metrics, oodBench, yoloMetrics);
     if (mode === "example") await analyze();
-  } catch {
+  } catch (err) {
+    console.error("Failed to initialize ONNX models:", err);
     status("The browser could not load the ONNX models. Try a recent browser or the local Streamlit app.", "error");
     $("package-status").textContent = "Model loading issue";
   }

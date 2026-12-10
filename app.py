@@ -51,6 +51,7 @@ SECTIONS = (
     "Multi-shape detector (YOLO)",
     "Generated gallery & Live cVAE",
     "Experiment & Ablation",
+    "✨ AI Assistant (Tool)",
 )
 CANVAS_HTML = """
 <div class="pad">
@@ -299,9 +300,8 @@ def _dispatch_assistant_result(
         st.session_state.pending_show_cam = True if target == "on" else (False if target == "off" else not cur)
 
 
-def _sidebar_assistant(models: ModelPair) -> tuple[bool, bool]:
-    """Docked Shape Lab AI Assistant (native voice + text chat, multi-turn memory) + compact Settings."""
-    # Apply any voice-triggered toggle changes BEFORE instantiating widgets
+def _sidebar_settings() -> tuple[str, str, bool, bool]:
+    """Clean, compact Settings sidebar (completely decoupled from the AI Assistant tab)."""
     st.session_state.setdefault("ood_enabled", True)
     st.session_state.setdefault("show_cam", True)
     st.session_state.setdefault("gemini_api_key", _default_gemini_key())
@@ -311,155 +311,160 @@ def _sidebar_assistant(models: ModelPair) -> tuple[bool, bool]:
     if "pending_show_cam" in st.session_state:
         st.session_state["show_cam"] = st.session_state.pop("pending_show_cam")
 
-    ood_enabled = bool(st.session_state["ood_enabled"])
-    show_cam = bool(st.session_state["show_cam"])
-    gemini_key = str(st.session_state.get("gemini_api_key", "")).strip()
-    engine_label = str(st.session_state.get("voice_engine_choice", "Auto"))
+    with st.sidebar:
+        st.markdown("### Shape Lab Settings")
+        ood_enabled = st.toggle(
+            "Unknown-shape (OOD) guard",
+            key="ood_enabled",
+            help="Rejects trapezoids (trapesiya), stars, hearts, and random scribbles instead of forcing one of the 4 classes.",
+        )
+        show_cam = st.toggle(
+            "Show Grad-CAM heatmaps",
+            key="show_cam",
+            help="Overlays exact analytical LayerCAM heatmaps showing which strokes drove each CNN.",
+        )
+        st.divider()
+        st.markdown("#### AI Assistant Engine (Optional)")
+        engine_label = st.radio(
+            "Speech & AI engine",
+            ["Auto (Gemini if key set, else Whisper)", "Gemini Free AI (EN / AZ)", "Whisper Tiny (Offline EN)"],
+            key="voice_engine_choice",
+        )
+        api_key = st.text_input(
+            "Gemini API key (optional, free tier)",
+            key="gemini_api_key",
+            type="password",
+            placeholder="AIza... (from aistudio.google.com)",
+            help="Free key from aistudio.google.com enables Gemini 3.5 Flash Lite voice & chat in English & Azerbaijani.",
+        )
+        st.divider()
+        st.caption(
+            "Author: **Hasan Abbasov** · Introduction to Deep Learning (Option 2 + Bonus YOLO). "
+            "320 reviewed crops from 58 hand-drawn A4 grids."
+        )
+
     engine = (
         "auto" if engine_label.startswith("Auto")
         else ("gemini" if engine_label.startswith("Gemini") else "whisper")
     )
+    return api_key.strip(), engine, bool(ood_enabled), bool(show_cam)
 
-    with st.sidebar:
-        head_l, head_r = st.columns([3.4, 1.0])
-        head_l.markdown("### ✨ AI Assistant")
-        if head_r.button("Clear", key="clear_assistant_chat", help="Clear chat history", width="stretch"):
+
+def _ai_assistant_tab(models: ModelPair, gemini_key: str, engine: str, ood_enabled: bool, show_cam: bool) -> None:
+    """Dedicated 5th tab: optional Shape Lab AI Assistant with native voice + text chat."""
+    head_l, head_r = st.columns([5.2, 1.0])
+    with head_l:
+        st.subheader("✨ Shape Lab AI Assistant (Additional Tool)")
+        st.caption(
+            "Optional voice & chat assistant — ask about your latest shape prediction, why a trapezoid was rejected, "
+            "YOLO detection counts, or Option 4 ablation results in English or Azerbaijani, or run app commands hands-free."
+        )
+    with head_r:
+        if st.button("Clear chat", key="clear_assistant_chat", width="stretch"):
             st.session_state.pop("assistant_messages", None)
             st.rerun()
 
-        using_gemini = bool(gemini_key) and engine != "whisper"
-        status_cls = "online" if using_gemini else "offline"
-        status_txt = "Gemini Free AI · EN & AZ" if using_gemini else "Offline Whisper + Local AI · EN"
-        st.html(f'<div class="assistant-pill {status_cls}"><i></i>{status_txt}</div>')
+    using_gemini = bool(gemini_key) and engine != "whisper"
+    status_cls = "online" if using_gemini else "offline"
+    status_txt = "Gemini Free AI · EN & AZ" if using_gemini else "Offline Whisper + Local AI · EN"
+    st.html(f'<div class="assistant-pill {status_cls}"><i></i>{status_txt}</div>')
 
-        messages = _ensure_assistant_messages()
-        with st.container(height=340, border=True):
-            for msg in messages:
-                with st.chat_message(msg["role"]):
-                    if msg["role"] == "user" and msg.get("voice_sec"):
-                        st.caption(f"🎙 Voice ({msg['voice_sec']:.1f}s)")
-                    st.markdown(msg["content"])
-                    if msg.get("action_badge"):
-                        st.caption(f"⚡ {msg['action_badge']}")
-                    if msg.get("note"):
-                        st.caption(f"ℹ️ {msg['note']}")
-                    elif msg.get("engine"):
-                        st.caption(msg["engine"])
+    messages = _ensure_assistant_messages()
+    with st.container(height=380, border=True):
+        for msg in messages:
+            with st.chat_message(msg["role"]):
+                if msg["role"] == "user" and msg.get("voice_sec"):
+                    st.caption(f"🎙 Voice ({msg['voice_sec']:.1f}s)")
+                st.markdown(msg["content"])
+                if msg.get("action_badge"):
+                    st.caption(f"⚡ {msg['action_badge']}")
+                if msg.get("note"):
+                    st.caption(f"ℹ️ {msg['note']}")
+                elif msg.get("engine"):
+                    st.caption(msg["engine"])
 
-        # One-click quick prompt chips
-        qc1, qc2 = st.columns(2)
-        quick_prompt: str | None = None
-        if qc1.button("🔍 Analyze", key="qp_analyze", width="stretch"):
-            quick_prompt = "Analyze drawing"
-        if qc2.button("❓ Why rejected?", key="qp_why", width="stretch"):
-            quick_prompt = "Why was this shape rejected?"
-        qc3, qc4 = st.columns(2)
-        if qc3.button("🔀 Morph ○→△", key="qp_morph", width="stretch"):
-            quick_prompt = "Morph circle to triangle"
-        if qc4.button("📦 Detect YOLO", key="qp_yolo", width="stretch"):
-            quick_prompt = "Detect all shapes"
+    qc1, qc2, qc3, qc4, qc5 = st.columns(5)
+    quick_prompt: str | None = None
+    if qc1.button("🔍 Analyze shape", key="qp_analyze", width="stretch"):
+        quick_prompt = "Analyze drawing"
+    if qc2.button("❓ Why rejected?", key="qp_why", width="stretch"):
+        quick_prompt = "Why was this shape rejected?"
+    if qc3.button("📊 YOLO count", key="qp_yolo_q", width="stretch"):
+        quick_prompt = "How many shapes did YOLO detect?"
+    if qc4.button("🔀 Morph ○→△", key="qp_morph", width="stretch"):
+        quick_prompt = "Morph circle to triangle"
+    if qc5.button("📦 Run YOLO", key="qp_yolo", width="stretch"):
+        quick_prompt = "Detect all shapes"
 
-        # Official Streamlit 1.68 native voice + text chat input (Start/Stop + live waveform!)
-        chat_val = st.chat_input(
-            "Ask or click mic to speak (EN / AZ)…",
-            accept_audio=True,
-            audio_sample_rate=16000,
-            key="assistant_chat_input",
-        )
+    chat_val = st.chat_input(
+        "Ask a question or click the microphone to speak (English / Azerbaijani)…",
+        accept_audio=True,
+        audio_sample_rate=16000,
+        key="assistant_chat_input",
+    )
 
-        context = _build_voice_context(models, ood_enabled, show_cam)
-        history = [{"role": m["role"], "content": m["content"]} for m in messages[1:]]
+    context = _build_voice_context(models, ood_enabled, show_cam)
+    history = [{"role": m["role"], "content": m["content"]} for m in messages[1:]]
 
-        if chat_val is not None:
-            audio_file = getattr(chat_val, "audio", None)
-            typed_text = (getattr(chat_val, "text", "") if not isinstance(chat_val, str) else chat_val).strip()
-            if audio_file is not None:
-                raw_audio = audio_file.getvalue()
-                try:
-                    validate_audio(raw_audio)
-                    dur = audio_duration_seconds(raw_audio)
-                    spinner = "Listening & thinking with Gemini…" if using_gemini else "Transcribing offline with Whisper…"
-                    with st.spinner(spinner):
-                        res = transcribe_with_fallback(
-                            raw_audio,
-                            engine=engine,
-                            api_key=gemini_key,
-                            whisper_loader=get_voice_model,
-                            context=context,
-                            history=history,
-                        )
-                    _dispatch_assistant_result(res, voice_sec=dur)
-                except ValueError as err:
-                    messages.append({"role": "user", "content": "(voice clip)", "voice_sec": 0.0})
-                    messages.append({
-                        "role": "assistant",
-                        "content": f"Couldn't process that recording: {err}",
-                        "engine": "Microphone check",
-                        "action_badge": "",
-                        "note": "",
-                    })
-                except (OSError, RuntimeError, ImportError) as err:
-                    messages.append({
-                        "role": "assistant",
-                        "content": f"Voice transcription is unavailable on this device ({type(err).__name__}).",
-                        "engine": "Voice unavailable",
-                        "action_badge": "",
-                        "note": "",
-                    })
-                st.rerun()
-            elif typed_text:
-                with st.spinner("Thinking…"):
-                    res = ask_text_assistant(
-                        typed_text,
+    if chat_val is not None:
+        audio_file = getattr(chat_val, "audio", None)
+        typed_text = (getattr(chat_val, "text", "") if not isinstance(chat_val, str) else chat_val).strip()
+        if audio_file is not None:
+            raw_audio = audio_file.getvalue()
+            try:
+                validate_audio(raw_audio)
+                dur = audio_duration_seconds(raw_audio)
+                spinner = "Listening & thinking with Gemini…" if using_gemini else "Transcribing offline with Whisper…"
+                with st.spinner(spinner):
+                    res = transcribe_with_fallback(
+                        raw_audio,
                         engine=engine,
                         api_key=gemini_key,
+                        whisper_loader=get_voice_model,
                         context=context,
                         history=history,
                     )
-                _dispatch_assistant_result(res, fallback_user_text=typed_text)
-                st.rerun()
-        elif quick_prompt:
+                _dispatch_assistant_result(res, voice_sec=dur)
+            except ValueError as err:
+                messages.append({"role": "user", "content": "(voice clip)", "voice_sec": 0.0})
+                messages.append({
+                    "role": "assistant",
+                    "content": f"Couldn't process that recording: {err}",
+                    "engine": "Microphone check",
+                    "action_badge": "",
+                    "note": "",
+                })
+            except (OSError, RuntimeError, ImportError) as err:
+                messages.append({
+                    "role": "assistant",
+                    "content": f"Voice transcription is unavailable on this device ({type(err).__name__}).",
+                    "engine": "Voice unavailable",
+                    "action_badge": "",
+                    "note": "",
+                })
+            st.rerun()
+        elif typed_text:
             with st.spinner("Thinking…"):
                 res = ask_text_assistant(
-                    quick_prompt,
+                    typed_text,
                     engine=engine,
                     api_key=gemini_key,
                     context=context,
                     history=history,
                 )
-            _dispatch_assistant_result(res, fallback_user_text=quick_prompt)
+            _dispatch_assistant_result(res, fallback_user_text=typed_text)
             st.rerun()
-
-        st.divider()
-        with st.expander("⚙️ Settings & Free API Key", expanded=False):
-            ood_enabled = st.toggle(
-                "Unknown-shape (OOD) guard",
-                key="ood_enabled",
-                help="Rejects trapezoids (trapesiya), stars, hearts, and random scribbles instead of forcing one of the 4 classes.",
+    elif quick_prompt:
+        with st.spinner("Thinking…"):
+            res = ask_text_assistant(
+                quick_prompt,
+                engine=engine,
+                api_key=gemini_key,
+                context=context,
+                history=history,
             )
-            show_cam = st.toggle(
-                "Show Grad-CAM heatmaps",
-                key="show_cam",
-                help="Overlays exact analytical LayerCAM heatmaps showing which strokes drove each CNN.",
-            )
-            st.radio(
-                "Speech & AI engine",
-                ["Auto (Gemini if key set, else Whisper)", "Gemini Free AI (EN / AZ)", "Whisper Tiny (Offline EN)"],
-                key="voice_engine_choice",
-            )
-            st.text_input(
-                "Gemini API key (optional, free tier)",
-                key="gemini_api_key",
-                type="password",
-                placeholder="AIza... (from aistudio.google.com)",
-                help="Free key from aistudio.google.com enables Gemini 3.5 Flash Lite voice & chat in English & Azerbaijani.",
-            )
-            st.caption(
-                "Author: **Hasan Abbasov** · Introduction to Deep Learning (Option 2 + Bonus YOLO). "
-                "320 reviewed crops from 58 hand-drawn A4 grids."
-            )
-
-    return bool(ood_enabled), bool(show_cam)
+        _dispatch_assistant_result(res, fallback_user_text=quick_prompt)
+        st.rerun()
 
 
 def _image_input() -> tuple[bytes | None, str]:
@@ -892,14 +897,14 @@ def _experiment(models: ModelPair) -> None:
 
 
 def main() -> None:
-    st.set_page_config(page_title="Shape Lab", layout="wide", initial_sidebar_state="expanded")
+    st.set_page_config(page_title="Shape Lab", layout="wide")
+    gemini_key, engine, ood_enabled, show_cam = _sidebar_settings()
     _hero()
     try:
         models = load_models(BUNDLE, (BUNDLE / "bundle.json").stat().st_mtime_ns)
     except (FileNotFoundError, ValueError, KeyError) as err:
         st.error(f"The model bundle could not be loaded ({err}). Export the classifiers and try again.")
         return
-    ood_enabled, show_cam = _sidebar_assistant(models)
     if toast_msg := st.session_state.pop("pending_toast", None):
         st.toast(toast_msg)
     if "pending_section" in st.session_state:
@@ -911,6 +916,8 @@ def main() -> None:
         _gallery(models)
     elif section == SECTIONS[3]:
         _experiment(models)
+    elif section == SECTIONS[4]:
+        _ai_assistant_tab(models, gemini_key, engine, ood_enabled, show_cam)
     else:
         _play(models, ood_enabled, show_cam)
 

@@ -20,40 +20,12 @@
     </header>
     <p class="notice" id="package-status" role="status">Loading models in browser…</p>
 
-    <section class="panel voice-panel" aria-label="Shape Lab AI Assistant">
-      <div class="assistant-header">
-        <strong>✨ Shape Lab AI Assistant</strong>
-        <div class="assistant-header-right">
-          <select id="voice-lang" class="lang-select" aria-label="Voice language">
-            <option value="en-US">English (en-US)</option>
-            <option value="az-AZ">Azərbaycanca (az-AZ)</option>
-          </select>
-          <button id="voice-clear" class="icon-btn" type="button" title="Clear chat">Clear</button>
-        </div>
-      </div>
-      <div id="chat-log" class="chat-log" aria-live="polite">
-        <div class="chat-msg bot">Hi! Click <b>🎙 Speak</b> or type below in English or Azerbaijani — try <i>“Why was this shape rejected?”</i>, <i>“Morph circle to triangle”</i>, or <i>“Detect shapes”</i>.</div>
-      </div>
-      <div class="chip-row">
-        <button class="chip" type="button" data-prompt="Analyze drawing">🔍 Analyze</button>
-        <button class="chip" type="button" data-prompt="Why was this shape rejected?">❓ Why rejected?</button>
-        <button class="chip" type="button" data-prompt="Morph circle to triangle">🔀 Morph ○→△</button>
-        <button class="chip" type="button" data-prompt="Detect all shapes">📦 Detect YOLO</button>
-      </div>
-      <form id="chat-form" class="chat-input-row">
-        <input id="chat-text" type="text" placeholder="Ask a question or type a command (EN / AZ)…" autocomplete="off">
-        <button id="voice-start" class="rec-btn start" type="button">🎙 Speak</button>
-        <button id="voice-stop" class="rec-btn stop" type="button" disabled>⏹ Stop</button>
-        <button class="primary" type="submit">Send</button>
-      </form>
-      <div id="voice-live" class="voice-live">Ready — click Speak or type a message.</div>
-    </section>
-
     <nav class="tabs" aria-label="Project sections">
       <button type="button" aria-pressed="true" data-view="demo">Try a shape</button>
       <button type="button" aria-pressed="false" data-view="detector">Multi-shape YOLO</button>
       <button type="button" aria-pressed="false" data-view="gallery">Generated &amp; Live cVAE</button>
       <button type="button" aria-pressed="false" data-view="experiment">Experiment &amp; Ablation</button>
+      <button type="button" aria-pressed="false" data-view="assistant">✨ AI Assistant (Tool)</button>
     </nav>
 
     <section id="demo">
@@ -196,6 +168,39 @@
       <h3>+5 Bonus Multi-Shape YOLO11n Evaluation</h3>
       <p id="yolo-summary" class="hint"></p>
       <img class="chart" src="model_bundle/yolo_detections.png" alt="YOLO11n multi-shape detections on held-out real sheet and free-form page">
+    </section>
+
+    <section id="assistant" class="panel" hidden aria-label="Shape Lab AI Assistant (Additional Tool)">
+      <div class="assistant-header">
+        <div>
+          <h2 style="margin:0;">✨ Shape Lab AI Assistant</h2>
+          <p class="hint" style="margin:.18rem 0 0;">Optional voice &amp; chat tool — ask about your latest shape prediction, OOD rejections, YOLO counts, or experiment metrics (EN &amp; AZ).</p>
+        </div>
+        <div class="assistant-header-right">
+          <select id="voice-lang" class="lang-select" aria-label="Voice language">
+            <option value="en-US">English (en-US)</option>
+            <option value="az-AZ">Azərbaycanca (az-AZ)</option>
+          </select>
+          <button id="voice-clear" class="icon-btn" type="button" title="Clear chat">Clear</button>
+        </div>
+      </div>
+      <div id="chat-log" class="chat-log" aria-live="polite">
+        <div class="chat-msg bot">Hi! Click <b>🎙 Speak</b> or type below in English or Azerbaijani — try <i>“Why was this shape rejected?”</i>, <i>“How many shapes did YOLO detect?”</i>, <i>“Morph circle to triangle”</i>, or <i>“Trapesiya niyə rədd edildi?”</i>.</div>
+      </div>
+      <div class="chip-row">
+        <button class="chip" type="button" data-prompt="Analyze drawing">🔍 Analyze shape</button>
+        <button class="chip" type="button" data-prompt="Why was this shape rejected?">❓ Why rejected?</button>
+        <button class="chip" type="button" data-prompt="How many shapes did YOLO detect?">📊 YOLO count</button>
+        <button class="chip" type="button" data-prompt="Morph circle to triangle">🔀 Morph ○→△</button>
+        <button class="chip" type="button" data-prompt="Detect all shapes">📦 Run YOLO</button>
+      </div>
+      <form id="chat-form" class="chat-input-row">
+        <input id="chat-text" type="text" placeholder="Ask a question or type a command (EN / AZ)…" autocomplete="off">
+        <button id="voice-start" class="rec-btn start" type="button">🎙 Speak</button>
+        <button id="voice-stop" class="rec-btn stop" type="button" disabled>⏹ Stop</button>
+        <button class="primary" type="submit">Send</button>
+      </form>
+      <div id="voice-live" class="voice-live">Ready — click Speak or type a message.</div>
     </section>
 
     <footer>
