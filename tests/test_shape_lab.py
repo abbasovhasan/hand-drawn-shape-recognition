@@ -9,7 +9,7 @@ import sys
 import wave
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -150,6 +150,24 @@ def test_cvae_reconstruct_for_class_visual_ood():
     prep = prepare_shape(EXAMPLES / "square.png")
     recon = models.reconstruct_for_class(prep, "square")
     assert recon is not None and recon.size == (256, 256)
+
+
+def test_dihedral_ood_accepts_right_mirrored_and_sideways_triangles():
+    models = ModelPair(BUNDLE)
+    variants = [
+        [(90, 70), (90, 290), (290, 290)],     # standard 90-deg right triangle
+        [(270, 70), (270, 290), (70, 290)],    # mirrored 90-deg right triangle
+        [(180, 120), (40, 250), (320, 250)],   # wide obtuse triangle
+        [(80, 90), (80, 270), (290, 180)],     # sideways triangle
+    ]
+    for pts in variants:
+        img = Image.new("RGB", (360, 360), "white")
+        ImageDraw.Draw(img).line(pts + [pts[0]], fill="black", width=9, joint="curve")
+        prep = prepare_shape(img)
+        preds = models.predict(prep)
+        ood = models.assess_ood(prep, preds)
+        assert preds["real_only"].label == "triangle"
+        assert ood.known, f"Valid triangle rejected: {ood.reasons}"
 
 
 class _DummySegment:

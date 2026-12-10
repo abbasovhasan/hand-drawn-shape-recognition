@@ -1,13 +1,13 @@
 {
   "real_test_total": 48,
-  "real_test_accepted": 47,
-  "real_test_retention": 0.9791666666666666,
-  "real_test_accepted_and_correct": 47,
+  "real_test_accepted": 48,
+  "real_test_retention": 1.0,
+  "real_test_accepted_and_correct": 48,
   "real_test_per_class": {
     "circle": {
       "total": 12,
-      "accepted": 11,
-      "correct": 11
+      "accepted": 12,
+      "correct": 12
     },
     "square": {
       "total": 12,

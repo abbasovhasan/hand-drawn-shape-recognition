@@ -154,30 +154,66 @@ class ModelPair:
             )
         return predictions
 
+    def _best_dihedral_recon(self, tensor: np.ndarray, cls_idx: int) -> tuple[float, np.ndarray]:
+        """Evaluate cVAE reconstruction across all 8 dihedral (D4) rotations/flips.
+
+        Circles, squares, triangles, and plus signs are mathematically invariant under 90-degree
+        rotations and mirror flips; taking the minimum weighted MSE lets mirrored right triangles
+        and sideways triangles pass while keeping trapezoids, stars, and other OOD shapes rejected.
+        """
+        cond = np.zeros((1, len(LABELS)), dtype=np.float32)
+        cond[0, cls_idx] = 1.0
+        base = tensor[0, 0]
+        best_err = float("inf")
+        best_recon_aligned = None
+        for flip in (False, True):
+            src = np.fliplr(base) if flip else base
+            for k in range(4):
+                view = np.ascontiguousarray(np.rot90(src, k), dtype=np.float32)
+                x = view[None, None, :, :]
+                recon = self.cvae_recon.run(["reconstruction"], {"image": x, "condition": cond})[0]
+                weight = 1.0 + 2.0 * (x > 0.2)
+                err = float(((x - recon) ** 2 * weight).mean())
+                if err < best_err:
+                    best_err = err
+                    # Map reconstruction back to the user's drawn orientation for visual display
+                    r = np.rot90(recon[0, 0], -k)
+                    best_recon_aligned = np.fliplr(r) if flip else r
+        assert best_recon_aligned is not None
+        return best_err, best_recon_aligned
+
     def assess_ood(self, image: PreparedShape, predictions: dict[str, Prediction]) -> OODResult:
-        """Run the 3-signal Unknown-Shape Guard (geometry + cVAE recon + CNN feature distance)."""
+        """Run the 3-signal Unknown-Shape Guard (geometry + D4 cVAE recon + CNN feature distance)."""
         primary = predictions["real_only"]
         label = primary.label
         cls_idx = LABELS.index(label)
 
         recon_err = None
         if self.cvae_recon is not None:
-            cond = np.zeros((1, len(LABELS)), dtype=np.float32)
-            cond[0, cls_idx] = 1.0
-            recon = self.cvae_recon.run(["reconstruction"], {"image": image.tensor, "condition": cond})[0]
-            x = image.tensor
-            weight = 1.0 + 2.0 * (x > 0.2)
-            recon_err = float(((x - recon) ** 2 * weight).mean())
+            recon_err, _ = self._best_dihedral_recon(image.tensor, cls_idx)
 
         feat_dist = None
         if primary.features is not None and self.ood_calibration:
             c_info = self.ood_calibration.get("classes", {}).get(label)
             if c_info and "centroid" in c_info:
-                f = primary.features
-                f_unit = f / max(float(np.linalg.norm(f)), 1e-8)
                 c = np.array(c_info["centroid"], dtype=np.float32)
                 c_unit = c / max(float(np.linalg.norm(c)), 1e-8)
-                feat_dist = float(1.0 - np.dot(f_unit, c_unit))
+                # Dihedral (D4) symmetry: a flipped or 90-degree rotated shape is still the same class
+                base = image.tensor[0, 0]
+                best_dist = float("inf")
+                ro_sess = self.models["real_only"]
+                ro_names = self._outputs["real_only"]
+                for flip in (False, True):
+                    src = np.fliplr(base) if flip else base
+                    for k in range(4):
+                        view = np.ascontiguousarray(np.rot90(src, k), dtype=np.float32)[None, None, :, :]
+                        by_name = dict(zip(ro_names, ro_sess.run(ro_names, {"image": view})))
+                        f = by_name["features"][0]
+                        f_unit = f / max(float(np.linalg.norm(f)), 1e-8)
+                        d = float(1.0 - np.dot(f_unit, c_unit))
+                        if d < best_dist:
+                            best_dist = d
+                feat_dist = best_dist
 
         min_conf = min(p.confidence for p in predictions.values())
         return assess_ood(
@@ -190,12 +226,10 @@ class ModelPair:
         )
 
     def reconstruct_for_class(self, image: PreparedShape, label: str) -> Image.Image | None:
-        """Render the cVAE's best attempt to rebuild ``image`` as ``label`` (visual OOD aid)."""
+        """Render the cVAE's best D4-aligned attempt to rebuild ``image`` as ``label`` (visual OOD aid)."""
         if self.cvae_recon is None or label not in LABELS:
             return None
-        cond = np.zeros((1, len(LABELS)), dtype=np.float32)
-        cond[0, LABELS.index(label)] = 1.0
-        recon = self.cvae_recon.run(["reconstruction"], {"image": image.tensor, "condition": cond})[0][0, 0]
+        _, recon = self._best_dihedral_recon(image.tensor, LABELS.index(label))
         arr = np.clip(np.round(recon * 255.0), 0, 255).astype(np.uint8)
         return ImageOps.invert(Image.fromarray(arr)).resize((256, 256), Image.Resampling.NEAREST)
 

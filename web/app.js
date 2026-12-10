@@ -426,6 +426,27 @@ function softmax(logits) {
   return exponential.map((value) => value / sum);
 }
 
+function dihedralViews32(data) {
+  const views = [];
+  for (const flip of [false, true]) {
+    for (let k = 0; k < 4; k++) {
+      const out = new Float32Array(1024);
+      for (let y = 0; y < 32; y++) {
+        for (let x = 0; x < 32; x++) {
+          const sx = flip ? 31 - x : x;
+          let rx = sx, ry = y;
+          if (k === 1) { rx = y; ry = 31 - sx; }
+          else if (k === 2) { rx = 31 - sx; ry = 31 - y; }
+          else if (k === 3) { rx = 31 - y; ry = sx; }
+          out[ry * 32 + rx] = data[y * 32 + x];
+        }
+      }
+      views.push(out);
+    }
+  }
+  return views;
+}
+
 async function assessBrowserOOD(label, tensorData, features, minConf, geomArgs) {
   const reasons = checkBrowserGeometry(
     label, geomArgs.inkPts, geomArgs.inkWidth, geomArgs.inkHeight,
@@ -434,34 +455,48 @@ async function assessBrowserOOD(label, tensorData, features, minConf, geomArgs) 
   const diag = [];
   let statFlags = 0;
   const clsCal = oodCalibration?.classes?.[label];
+  const views = (cvaeRecon || (features && clsCal?.centroid)) ? dihedralViews32(tensorData) : [];
   if (cvaeRecon && clsCal) {
     const cond = new Float32Array(4);
     cond[labels.indexOf(label)] = 1;
-    const out = await cvaeRecon.run({
-      image: new ort.Tensor("float32", tensorData, [1, 1, 32, 32]),
-      condition: new ort.Tensor("float32", cond, [1, 4]),
-    });
-    const rec = out.reconstruction.data;
-    let sum = 0;
-    for (let i = 0; i < tensorData.length; i++) {
-      const w = tensorData[i] > 0.2 ? 3.0 : 1.0;
-      const d = tensorData[i] - rec[i];
-      sum += d * d * w;
+    const condTensor = new ort.Tensor("float32", cond, [1, 4]);
+    let bestErr = Infinity;
+    for (const v of views) {
+      const out = await cvaeRecon.run({
+        image: new ort.Tensor("float32", v, [1, 1, 32, 32]),
+        condition: condTensor,
+      });
+      const rec = out.reconstruction.data;
+      let sum = 0;
+      for (let i = 0; i < v.length; i++) {
+        const w = v[i] > 0.2 ? 3.0 : 1.0;
+        const d = v[i] - rec[i];
+        sum += d * d * w;
+      }
+      const err = sum / v.length;
+      if (err < bestErr) bestErr = err;
     }
-    const err = sum / tensorData.length;
-    diag.push(`cVAE recon ${err.toFixed(3)} / ${clsCal.reconstruction.toFixed(3)}`);
-    if (err > clsCal.reconstruction) statFlags++;
+    diag.push(`cVAE recon ${bestErr.toFixed(3)} / ${clsCal.reconstruction.toFixed(3)}`);
+    if (bestErr > clsCal.reconstruction) statFlags++;
   }
   if (features && clsCal?.centroid) {
-    let dot = 0, nf = 0, nc = 0;
-    for (let i = 0; i < features.length; i++) {
-      dot += features[i] * clsCal.centroid[i];
-      nf += features[i] * features[i];
-      nc += clsCal.centroid[i] * clsCal.centroid[i];
+    let nc = 0;
+    for (let i = 0; i < clsCal.centroid.length; i++) nc += clsCal.centroid[i] * clsCal.centroid[i];
+    const normC = Math.sqrt(nc);
+    let bestDist = Infinity;
+    for (const v of views) {
+      const out = await models.base.run({ image: new ort.Tensor("float32", v, [1, 1, 32, 32]) });
+      const feat = out.features?.data || features;
+      let dot = 0, nf = 0;
+      for (let i = 0; i < feat.length; i++) {
+        dot += feat[i] * clsCal.centroid[i];
+        nf += feat[i] * feat[i];
+      }
+      const dist = 1 - dot / Math.max(Math.sqrt(nf) * normC, 1e-8);
+      if (dist < bestDist) bestDist = dist;
     }
-    const dist = 1 - dot / Math.max(Math.sqrt(nf) * Math.sqrt(nc), 1e-8);
-    diag.push(`CNN feat dist ${dist.toFixed(2)} / ${clsCal.feature_distance.toFixed(2)}`);
-    if (dist > clsCal.feature_distance) statFlags++;
+    diag.push(`CNN feat dist ${bestDist.toFixed(2)} / ${clsCal.feature_distance.toFixed(2)}`);
+    if (bestDist > clsCal.feature_distance) statFlags++;
   }
   if (oodCalibration?.confidence && minConf < oodCalibration.confidence) statFlags++;
   if (statFlags >= 2) {
