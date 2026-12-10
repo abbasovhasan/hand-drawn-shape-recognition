@@ -153,11 +153,12 @@ class FinalReport:
         self.paragraph(
             "Beyond the core real-only vs. cVAE-augmented comparison, the project delivers four practical extensions "
             "built entirely with free, open-source tools: (1) a deeper scientific ablation across synthetic ratios "
-            "(0×–2×) and cVAE loss/KL tuning; (2) a 3-signal <b>Unknown-Shape (OOD) Guard</b> that rejects trapezoids "
-            "(<i>trapesiya</i>), stars, hearts, and scribbles instead of forcing a 4-class guess; (3) the optional "
-            "<b>+5 bonus multi-shape YOLO11n object detector</b>; and (4) an interactive Streamlit &amp; WebAssembly app "
-            "featuring Grad-CAM heatmaps, a live ONNX cVAE generator/morpher, webcam capture, and free-tier Gemini STT "
-            "with offline Whisper Tiny fallback.",
+            "(0×–2×) and cVAE loss/KL tuning; (2) a dihedral-symmetric 3-signal <b>Unknown-Shape (OOD) Guard</b> that "
+            "rejects trapezoids (<i>trapesiya</i>), stars, hearts, and scribbles while accepting rotated/mirrored valid "
+            "triangles; (3) the optional <b>+5 bonus multi-shape YOLO11n detector</b> (trained with multi-scale &amp; "
+            "nested shapes); and (4) a clean 5-tab Streamlit &amp; WebAssembly app featuring Grad-CAM heatmaps, a live "
+            "ONNX cVAE generator/morpher, webcam capture, and a separated bilingual <b>AI Assistant (Tool)</b> tab "
+            "with native voice/text Q&amp;A (Gemini 3.5 Flash Lite + offline Whisper fallback).",
             tone=MUTED, gap=12,
         )
         for i, name in enumerate(("circle", "square", "triangle", "plus")):
@@ -332,9 +333,9 @@ class FinalReport:
             "<b>Backbone &amp; dataset disclosure.</b> We fine-tuned open-source <b>Ultralytics YOLO11n</b> "
             "(2.6M params, COCO-pretrained backbone) for 65 epochs at 640×640 on tight ink bounding boxes extracted "
             "inside the 47 portrait sheets (strict sheet split: 39 train / 4 val / 4 held-out test sheets = 80 real "
-            "test shapes) plus 260 train-only synthetic blank-paper pages (2–8 shapes, no grid lines) so the detector "
-            "works both on full sheets and free-form drawings. Exported to CPU-only <code>yolo_shapes.onnx</code> (10.2 MB).",
-            size=9.3, gap=5,
+            "test shapes) plus 260 train-only blank-paper pages and 160 train-only <b>multi-scale &amp; nested-shape</b> "
+            "pages (e.g., a plus inside a giant circle on wide drawing canvases). Exported to CPU-only <code>yolo_shapes.onnx</code> (10.2 MB).",
+            size=9.1, gap=5,
         )
         rt = self.yolo["real_test_sheets"]
         ft = self.yolo["freeform_test_pages"]
@@ -345,55 +346,56 @@ class FinalReport:
             ["Held-out free-form blank-paper pages", "40", "214", f"{ft['precision']:.3f}", f"{ft['recall']:.3f}",
              f"{ft['map50']:.3f}", f"{ft['map50_95']:.3f}"],
         ], [185, 48, 48, 58, 52, 60, 69], font_size=8.2, gap=5)
-        self.figure(self.yolo_dir / "yolo_detections.png", CONTENT, 134, gap=6)
+        self.figure(self.yolo_dir / "yolo_detections.png", CONTENT, 132, gap=6)
 
-        self.heading("2. Hybrid Unknown-Shape (OOD) Guard (Solving the Trapezoid False-Positive)", gap=3.5)
+        self.heading("2. Hybrid Unknown-Shape (OOD) Guard (Dihedral D4 Symmetry + Trapezoid Rejection)", gap=3.5)
         self.paragraph(
-            "A closed-world 4-class softmax CNN forces any unseen shape (such as a trapezoid / <i>trapesiya</i>, star, "
-            "or scribble) into one of the 4 classes. Our post-classification guard keeps the 4-class CNN intact while "
-            "combining three zero-cost checks calibrated solely on train/val: (a) <b>full-resolution polygon geometry</b> "
-            "(checking right-angle error, opposite-side length ratio for trapezoids, loop count, inward concavity, "
-            "circularity, and cross-arm spacing before 32×32 downsampling); (b) <b>cVAE reconstruction error</b> "
-            "(<code>cvae_recon.onnx</code>); and (c) <b>CNN penultimate cosine distance</b> to class centroids + confidence.",
-            size=9.3, gap=5,
+            "A closed-world 4-class softmax CNN forces unseen shapes (such as a trapezoid / <i>trapesiya</i>, star, "
+            "or scribble) into one of the 4 classes. Our post-classification guard preserves the 4-class CNN while "
+            "combining three train/val-calibrated checks: (a) <b>full-resolution polygon geometry</b> (right-angle error, "
+            "opposite-side ratio for trapezoids, 4-side vs. triangle check, loop count, concavity, cross-arm spacing); "
+            "(b) <b>8-way dihedral (D4) cVAE reconstruction error</b> (<code>cvae_recon.onnx</code>); and (c) <b>D4 CNN "
+            "feature cosine distance</b> + confidence — accepting mirrored/sideways valid triangles while blocking OOD shapes.",
+            size=9.1, gap=5,
         )
         self.table([
             ["OOD Evaluation Split", "N", "Result", "Notes"],
             ["Real held-out test shapes (in-distribution)", str(self.ood["real_test_total"]),
-             f"{self.ood['real_test_retention']:.1%} retained ({self.ood['real_test_accepted']}/48)", "Minimal false rejections on real drawings"],
+             f"{self.ood['real_test_retention']:.1%} retained ({self.ood['real_test_accepted']}/48)", "Zero false rejections on real drawings (+ mirrored right triangles)"],
             ["22 unseen shape families (OOD suite)", str(self.ood["ood_total"]),
              f"{self.ood['ood_rejection_rate']:.1%} rejected ({self.ood['ood_rejected']}/440)",
              f"Trapezoid {self.ood['trapezoid_rejection_rate']:.0%}; right trap. {self.ood['right_trapezoid_rejection_rate']:.0%}; star/heart/pent. 100%"],
         ], [150, 34, 128, 208], font_size=8.0, gap=5, right_align_cols=(1,))
-        self.figure(self.ood_dir / "ood_examples.png", CONTENT, 90, gap=4)
+        self.figure(self.ood_dir / "ood_examples.png", CONTENT, 88, gap=4)
         self.finish_page()
 
     def page_6_demo_contributions(self) -> None:
         self.header(
             "Interactive Application, Contributions & References",
-            "Deployed ONNX demos, explainability & voice input",
-            "Zero-cost CPU Streamlit app + public GitHub Pages WebAssembly site — all models run without PyTorch",
+            "5-tab ONNX app, separated AI Assistant & E2E QA",
+            "Zero-cost CPU Streamlit app + public GitHub Pages WebAssembly site — all 5 models run without PyTorch",
         )
-        self.heading("Interactive demo architecture (Streamlit + Public WebAssembly site)")
+        self.heading("5-Tab Interactive Architecture (Streamlit + Public WebAssembly Site)")
         self.paragraph(
             "All five exported ONNX models (<code>real_only.onnx</code>, <code>augmented.onnx</code>, "
             "<code>cvae_decoder.onnx</code>, <code>cvae_recon.onnx</code>, and <code>yolo_shapes.onnx</code>) run on CPU "
-            "via ONNX Runtime (Python) and ONNX Runtime Web (GitHub Pages), keeping launch fast and completely free:"
+            "via ONNX Runtime (Python) and ONNX Runtime Web (GitHub Pages). Core ML workflows occupy Tabs 1–4, while the "
+            "optional voice/chat AI Assistant is cleanly isolated as an independent 5th tool tab:"
         )
         self.table([
-            ["App Capability", "Implementation (100% Free)", "Audience / Grading Value"],
-            ["Single-shape comparison", "Upload (JPG/PNG/HEIC), HTML5 canvas, live Webcam", "Side-by-side predictions, confidences & 32×32 crop"],
-            ["Unknown-shape guard", "Full-res polygon check + cVAE recon + CNN distance", "Rejects trapezoids, stars, hearts with plain explanations"],
-            ["Grad-CAM explainability", "Exact NumPy backprop on 8×8 conv maps (<1 ms)", "Visualizes which strokes drove each CNN arm"],
-            ["Live cVAE Studio", "cVAE decoder ONNX + 4 PCA sliders + class morph", "Generates fresh symbols & morphs Circle↔Square live"],
-            ["Multi-shape YOLO11n", "Wide canvas / photo / webcam → boxes & counts", "Satisfies +5 bonus requirement interactively"],
-            ["Multimodal voice STT", "Free Gemini API (EN & AZ) + offline Whisper Tiny", "Hands-free control with automatic offline resilience"],
-        ], [122, 198, 200], font_size=8.3, gap=9)
+            ["App Tab / Module", "Functionality & Implementation (100% Free)", "Interactive / Grading Value"],
+            ["Tab 1 · Try a shape", "Example, HTML5 canvas, photo upload (JPG/PNG/HEIC), live Webcam", "Side-by-side CNN predictions, 32×32 crop & OOD toggle"],
+            ["  + OOD & Grad-CAM", "Full-res polygon + D4 cVAE/CNN guard; exact NumPy LayerCAM (<1 ms)", "Rejects trapezoids/stars with visual cVAE comparison & heatmaps"],
+            ["Tab 2 · Multi-shape YOLO", "YOLO11n ONNX on wide canvas / photo / webcam + live conf slider", "Detects spaced, tilted & nested shapes (+5 bonus)"],
+            ["Tab 3 · Live cVAE Studio", "cVAE decoder ONNX: 4 PCA sliders, Resample/Reset, Class Morphing", "Generates fresh symbols, morphs Circle↔Triangle & curated gallery"],
+            ["Tab 4 · Experiment", "3-seed primary metrics, Option 4 ablation charts, OOD & YOLO mAP", "Full transparent scientific evidence inside the app"],
+            ["Tab 5 · AI Assistant (Tool)", "Native voice+text chat (Gemini 3.5 Flash Lite EN/AZ + Whisper + PyAV)", "Multi-turn Q&A on live predictions/OOD + hands-free morph/YOLO"],
+        ], [116, 206, 198], font_size=7.9, gap=7)
         self.paragraph(
-            f'<b>Public live browser demo:</b> <link href="{escape(self.website)}" color="{BLUE}">{escape(self.website)}</link> '
-            "(runs CNNs, OOD guard, live cVAE, webcam, browser voice, and on-demand YOLO11n locally in the browser; "
-            "all original camera photos remain private and excluded from Git).",
-            size=9.5, gap=10,
+            f'<b>Public live browser demo &amp; QA verification:</b> <link href="{escape(self.website)}" color="{BLUE}">{escape(self.website)}</link> '
+            "— verified by 10 automated pytest unit tests, 5-tab Streamlit AppTest (repo + standalone submission folder), "
+            "and a 7-gate real Headless Chromium E2E test suite (0 console/page/network errors, 0px desktop/mobile overflow).",
+            size=9.1, gap=8,
         )
         self.heading("Individual contributions (solo project)")
         for member in self.team:

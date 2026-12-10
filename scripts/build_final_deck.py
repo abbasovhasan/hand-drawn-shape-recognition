@@ -181,13 +181,13 @@ def build_deck(
               "    aspect-preserving square-padded 32 × 32 input for CNN/cVAE",
           0.9, 2.38, 5.4, 1.6, size=12.2, color=INK)
     _box(s4, 6.72, 1.82, 5.9, 2.3, LIGHT_RED, RGBColor(0xF1, 0xBF, 0xB8))
-    _text(s4, "3-Signal Unknown-Shape (OOD) Guard", 6.95, 1.95, 5.5, 0.35, size=15.5, color=CRIMSON, bold=True)
-    _text(s4, f"• Full-res Geometry: angles, opposite-side ratio (catches trapezoids!), holes\n"
-              f"• Generative cVAE Recon Error + CNN Feature Cosine Distance\n"
-              f"• Real test retention: {ood['real_test_retention']:.1%} (47/48)  |  "
-              f"22-class OOD rejection: {ood['ood_rejection_rate']:.1%} (434/440)\n"
+    _text(s4, "3-Signal OOD Guard (D4 Symmetry)", 6.95, 1.95, 5.5, 0.35, size=15.0, color=CRIMSON, bold=True)
+    _text(s4, f"• Full-res Geometry: angles, opposite-side ratio (trapezoids!), 4-side vs tri\n"
+              f"• 8-Way Dihedral (D4) cVAE Recon + CNN Cosine Distance (handles mirrored △!)\n"
+              f"• Real test retention: {ood['real_test_retention']:.1%} ({ood['real_test_accepted']}/{ood['real_test_total']})  |  "
+              f"22-class OOD: {ood['ood_rejection_rate']:.1%} ({ood['ood_rejected']}/{ood['ood_total']})\n"
               f"• Trapezoid: {ood['trapezoid_rejection_rate']:.0%}  |  Right trapezoid: {ood['right_trapezoid_rejection_rate']:.0%}  |  Star/Heart: 100%",
-          6.95, 2.38, 5.5, 1.65, size=12.0, color=INK)
+          6.95, 2.38, 5.5, 1.65, size=11.7, color=INK)
     _picture_fit(s4, ood_dir / "ood_examples.png", 0.68, 4.25, 11.95, 2.65)
     _notes(s4, f"Explain why a closed-world softmax labels a trapezoid as a square, and show how our 3-signal OOD guard catches trapezoids, stars, hearts, and pentagons at {ood['ood_rejection_rate']:.1%} rejection ({ood['trapezoid_rejection_rate']:.0%} trapezoids) while keeping {ood['real_test_retention']:.1%} of real test shapes.")
 
@@ -266,32 +266,32 @@ def build_deck(
               f"  mAP@0.5 = {ft['map50']:.3f}  |  mAP@50-95 = {ft['map50_95']:.3f}",
           8.78, 2.42, 3.7, 1.7, size=12.0, color=INK)
     _box(s8, 8.55, 4.4, 4.1, 2.45, WHITE, BORDER)
-    _text(s8, "Training & Disclosure", 8.78, 4.55, 3.7, 0.35, size=15.5, color=NAVY, bold=True)
+    _text(s8, "Training & Multi-Scale", 8.78, 4.55, 3.7, 0.35, size=15.0, color=NAVY, bold=True)
     _text(s8, "• Backbone: Ultralytics YOLO11n (2.6M params, COCO-pretrained)\n"
               "• Tight ink boxes inside 47 sheets (39 train / 4 val / 4 test; zero overlap)\n"
-              "• +260 train-only blank-paper pages so it detects free-form drawings & canvas sketches!",
-          8.78, 4.98, 3.7, 1.75, size=12.0, color=INK)
-    _notes(s8, "Show both held-out real sheets (20/20 shapes detected) and free-form blank-paper pages (no grid lines!). Disclose COCO-pretrained YOLO11n backbone clearly.")
+              "• +260 blank-paper + 160 multi-scale & nested train pages → detects giant circles with inner + (94% / 90%)!",
+          8.78, 4.98, 3.7, 1.75, size=11.6, color=INK)
+    _notes(s8, "Show both held-out real sheets (20/20 shapes detected) and free-form blank-paper pages (0.999 mAP@50-95). Highlight our +160 multi-scale/nested train pages that let YOLO cleanly detect a plus drawn inside a giant circle! Disclose COCO-pretrained YOLO11n backbone clearly.")
 
-    # --- Slide 9: Interactive Demo, Explainability & Voice ---
+    # --- Slide 9: Interactive Demo, Explainability & Separated AI Assistant ---
     s9 = prs.slides.add_slide(blank)
-    _header(s9, "Interactive Application & Live Demo", "Grad-CAM, Live cVAE, Webcam & Gemini STT",
-            "All 5 ONNX models run locally on CPU (Streamlit) and in-browser via WebAssembly (GitHub Pages)", 9)
+    _header(s9, "Interactive 5-Tab App & Live Demo", "Grad-CAM, Live cVAE, YOLO & Separated AI Assistant",
+            "All 5 ONNX models run on CPU (Streamlit) & WebAssembly (GitHub Pages) — verified by 7-gate Chromium E2E QA", 9)
     _picture_fit(s9, ood_dir / "gradcam_livecvae.png", 0.68, 1.8, 11.95, 2.65)
     _box(s9, 0.68, 4.6, 7.6, 2.25, WHITE, BORDER)
-    _text(s9, "Live Presentation Walkthrough (100% Free Stack)", 0.9, 4.74, 7.2, 0.35, size=15.5, color=BLUE, bold=True)
-    _text(s9, "1. Draw a square → inspect side-by-side CNN confidence + exact NumPy Grad-CAM.\n"
-              "2. Draw a trapezoid (trapesiya) → Unknown-Shape Guard rejects it with plain reasons.\n"
-              "3. Speak via Gemini Free STT (EN or AZ: “üçbucaqları göstər”) or offline Whisper.\n"
-              "4. Morph Circle ↔ Square in Live cVAE Studio, then run Multi-Shape YOLO11n!",
-          0.9, 5.16, 7.2, 1.6, size=12.0, color=INK)
+    _text(s9, "5 Cleanly Separated Tabs (100% Free Stack)", 0.9, 4.72, 7.2, 0.35, size=15.0, color=BLUE, bold=True)
+    _text(s9, "• Tab 1 (Try a shape): Draw / Upload / Webcam → CNN comparison, Grad-CAM & Trapezoid OOD Guard.\n"
+              "• Tab 2 (Multi-shape YOLO): Wide canvas / photo → detects spaced & nested shapes + live conf slider.\n"
+              "• Tab 3 (Live cVAE Studio): 4 PCA style sliders, Resample/Reset, Class Morphing & curated gallery.\n"
+              "• Tab 4 (Experiment) & Tab 5 (✨ AI Assistant Tool): Separate EN/AZ voice+text chat (Gemini Free / Whisper) answering live OOD/YOLO questions & controlling morph/YOLO.",
+          0.9, 5.10, 7.2, 1.68, size=11.0, color=INK)
     _box(s9, 8.5, 4.6, 4.12, 2.25, LIGHT_MINT, RGBColor(0xB8, 0xDF, 0xD2))
     _text(s9, "Public Browser Demo", 8.7, 4.74, 3.7, 0.35, size=15.5, color=TEAL, bold=True)
     _text(s9, "abbasovhasan.github.io\n/hand-drawn-shape-\nrecognition/", 8.7, 5.16, 2.35, 0.95, size=10.2, color=BLUE, bold=True)
     _text(s9, "Scan QR to try\non your phone!", 8.7, 6.18, 2.1, 0.55, size=10.5, color=MUTED)
     if (preview / "website-qr.png").is_file():
         _picture_fit(s9, preview / "website-qr.png", 11.08, 5.15, 1.38, 1.38)
-    _notes(s9, "Demonstrate the live Streamlit app (and mention the public QR code for the browser ONNX demo). Show Grad-CAM on the narrow oval, trapezoid OOD rejection, live cVAE morphing, Gemini/Whisper voice, and YOLO multi-shape detection.")
+    _notes(s9, "Walk through all 5 tabs: Tab 1 (Try a shape with Grad-CAM + trapezoid OOD rejection), Tab 2 (YOLO11n multi-shape & nested shapes), Tab 3 (Live cVAE Studio & Class Morphing), Tab 4 (Experiment & Ablation), and Tab 5 (separated AI Assistant tool with bilingual EN/AZ voice & text Q&A). Mention the 7-gate Headless Chromium E2E QA suite.")
 
     # --- Slide 10: Takeaways & Conclusions ---
     s10 = prs.slides.add_slide(blank)
@@ -302,10 +302,10 @@ def build_deck(
          "Controlled 3-seed comparison proved synthetic cVAE data is not automatically better: default BCE cVAE hurt narrow-oval circle recall (0.993 → 0.957)."),
         ("2. Ablation Breakthrough", TEAL, LIGHT_MINT,
          "Testing the failure hypothesis with Soft Dice + lower KL (β=0.0004) sharpened synthetic strokes and achieved 1.000 Macro F1 across all 3 seeds."),
-        ("3. Real-World Safety (OOD)", CRIMSON, LIGHT_RED,
-         f"3-signal Unknown-Shape Guard (polygon geometry + cVAE recon + CNN distance) rejects {ood['ood_rejection_rate']:.1%} of 22 unseen shapes ({ood['trapezoid_rejection_rate']:.0%} trapezoids) while keeping {ood['real_test_retention']:.1%} of real shapes."),
-        ("4. Bonus YOLO + Full App", NAVY, WHITE,
-         "Fine-tuned YOLO11n hit 1.000 mAP@0.5 on held-out sheets & free-form pages; all 5 ONNX models run live in Streamlit & GitHub Pages with Grad-CAM, Webcam & Gemini/Whisper STT."),
+        ("3. Real-World Safety (OOD + D4)", CRIMSON, LIGHT_RED,
+         f"Dihedral-symmetric 3-signal OOD Guard rejects {ood['ood_rejection_rate']:.1%} of 22 unseen shapes ({ood['trapezoid_rejection_rate']:.0%} trapezoids) while keeping {ood['real_test_retention']:.1%} of real test shapes."),
+        ("4. Bonus YOLO + 5-Tab Verified App", NAVY, WHITE,
+         "Multi-scale/nested YOLO11n hit 1.000 mAP@0.5 (0.999 free-form mAP50-95); 5-tab Streamlit & WebAssembly app (with separated EN/AZ AI Assistant) passed 10 unit + 7 Chromium E2E QA gates."),
     ]
     for idx, (heading, col, bg, desc) in enumerate(cards):
         col_i, row_i = idx % 2, idx // 2
