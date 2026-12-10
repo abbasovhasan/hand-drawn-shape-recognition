@@ -26,6 +26,7 @@ let models;
 let cvaeRecon = null;
 let cvaeDecoder = null;
 let yoloSession = null;
+let lastYoloCache = null; // { source, sw, sh, scale, padX, padY, nAnchors, vals }
 let bundle;
 let oodCalibration = null;
 let cvaePca = null;
@@ -69,6 +70,17 @@ function wireDrawingPad(canvas, ctx, onStart) {
   for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) {
     canvas.addEventListener(name, (event) => { if (event.pointerId === pointer) pointer = null; });
   }
+}
+
+function stopCamera() {
+  if (camStream) {
+    camStream.getTracks().forEach((t) => t.stop());
+    camStream = null;
+  }
+  $("cam-video").srcObject = null;
+  $("cam-video").hidden = true;
+  $("cam-capture").disabled = true;
+  $("cam-stop").disabled = true;
 }
 
 function status(message, kind = "") {
@@ -174,7 +186,7 @@ function findComponents(linked, width, height) {
   return { assigned, boxes: boxes.sort((a, b) => b.area - a.area) };
 }
 
-// --- Lightweight browser-side geometric sanity check (mirrors shape_lab/ood.py) ---
+// --- Browser-side geometric sanity check (mirrors shape_lab/ood.py) ---
 function convexHull(pts) {
   if (pts.length < 3) return pts;
   const sorted = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
@@ -233,7 +245,6 @@ function simplifyClosed(poly, eps) {
     }
     return [pts[0], pts[pts.length - 1]];
   };
-  // Split at farthest pair
   let i0 = 0, i1 = 0, bestD = -1;
   for (let i = 0; i < poly.length; i++) {
     for (let j = i + 1; j < poly.length; j++) {
@@ -246,7 +257,28 @@ function simplifyClosed(poly, eps) {
   return a.slice(0, -1).concat(b.slice(0, -1));
 }
 
-function checkBrowserGeometry(label, pts, inkW, inkH) {
+function countArms(inkGrid, gw, gh, cx, cy, radius) {
+  const counts = [];
+  for (const factor of [0.55, 0.7, 0.85]) {
+    const r = radius * factor;
+    let prev = false, runs = 0, first = false;
+    for (let deg = 0; deg < 360; deg++) {
+      const rad = deg * Math.PI / 180;
+      const x = Math.max(0, Math.min(gw - 1, Math.round(cx + r * Math.cos(rad))));
+      const y = Math.max(0, Math.min(gh - 1, Math.round(cy + r * Math.sin(rad))));
+      const hit = inkGrid[y * gw + x] > 0;
+      if (deg === 0) first = hit;
+      if (hit && !prev) runs++;
+      prev = hit;
+    }
+    if (first && prev && runs > 0) runs--;
+    counts.push(runs);
+  }
+  counts.sort((a, b) => a - b);
+  return counts[1];
+}
+
+function checkBrowserGeometry(label, pts, inkW, inkH, inkGrid, gw, gh, x0, y0) {
   if (pts.length < 25) return [];
   const hull = convexHull(pts);
   const area = polyArea(hull), perim = polyPerim(hull);
@@ -255,13 +287,14 @@ function checkBrowserGeometry(label, pts, inkW, inkH) {
   const aspect = Math.min(inkW, inkH) / Math.max(inkW, inkH);
   const reasons = [];
 
+  let quad = null;
+  for (let f = 0.015; f <= 0.14; f += 0.006) {
+    const simp = simplifyClosed(hull, f * perim);
+    if (simp.length === 4) { quad = simp; break; }
+    if (simp.length < 4) break;
+  }
+
   if (label === "square") {
-    let quad = null;
-    for (let f = 0.015; f <= 0.14; f += 0.006) {
-      const simp = simplifyClosed(hull, f * perim);
-      if (simp.length === 4) { quad = simp; break; }
-      if (simp.length < 4) break;
-    }
     if (!quad || polyArea(quad) / area < 0.87) {
       reasons.push("The outline does not fit a four-sided polygon.");
     } else {
@@ -276,25 +309,36 @@ function checkBrowserGeometry(label, pts, inkW, inkH) {
         const cos = Math.max(-1, Math.min(1, (ux * vx + uy * vy) / Math.max(Math.hypot(ux, uy) * Math.hypot(vx, vy), 1e-9)));
         maxAngErr = Math.max(maxAngErr, Math.abs(Math.acos(cos) * 180 / Math.PI - 90));
       }
-      if (maxAngErr > 22) reasons.push(`A corner is ${Math.round(maxAngErr)}° away from a right angle (slanted sides like a trapezoid or parallelogram).`);
-      if (opp < 0.74) reasons.push(`Opposite sides differ in length (ratio ${opp.toFixed(2)}); this looks like a trapezoid, not a square.`);
-      if (quadAspect < 0.60) reasons.push(`Sides are too unequal for a square (aspect ${quadAspect.toFixed(2)}).`);
+      if (maxAngErr > 21) reasons.push(`A corner is ${Math.round(maxAngErr)}° away from a right angle (slanted sides like a trapezoid or parallelogram).`);
+      if (opp < 0.75) reasons.push(`Opposite sides differ in length (ratio ${opp.toFixed(2)}); this looks like a trapezoid, not a square.`);
+      if (quadAspect < 0.62) reasons.push(`Sides are too unequal for a square (aspect ${quadAspect.toFixed(2)}).`);
     }
   } else if (label === "circle") {
     if (circ < 0.84) reasons.push(`The outline is not round enough for a circle (circularity ${circ.toFixed(2)}).`);
-    if (aspect < 0.50) reasons.push(`The loop is too elongated for a circle (aspect ${aspect.toFixed(2)}).`);
+    if (aspect < 0.52) reasons.push(`The loop is too elongated for a circle (aspect ${aspect.toFixed(2)}).`);
   } else if (label === "triangle") {
     let tri = null;
     for (let f = 0.02; f <= 0.18; f += 0.008) {
       const simp = simplifyClosed(hull, f * perim);
       if (simp.length === 3) { tri = simp; break; }
     }
-    if (!tri || polyArea(tri) / area < 0.84) {
+    const triFit = tri ? polyArea(tri) / area : 0;
+    if (!tri || triFit < 0.85) {
       reasons.push("The outline does not cleanly fit a 3-sided triangle.");
+    } else if (quad) {
+      const sides = quad.map((p, i) => Math.hypot(quad[(i + 1) % 4][0] - p[0], quad[(i + 1) % 4][1] - p[1]));
+      const minRatio = Math.min(...sides) / Math.max(...sides);
+      if (minRatio >= 0.28 && polyArea(quad) / area > 0.94 && triFit < 0.92) {
+        reasons.push("The outline has four clear sides (like a trapezoid), not a triangle.");
+      }
     }
   } else if (label === "plus") {
-    // Plus has low ink density inside its convex hull
-    if (pts.length / area > 0.55) reasons.push("The ink fills too much of its outline for two crossing lines.");
+    if (pts.length / area > 0.50) reasons.push("The ink fills too much of its outline for two crossing lines.");
+    let cx = 0, cy = 0;
+    for (const p of hull) { cx += p[0]; cy += p[1]; }
+    cx /= hull.length; cy /= hull.length;
+    const arms = countArms(inkGrid, gw, gh, cx - x0, cy - y0, Math.sqrt(area / Math.PI));
+    if (arms < 4 || arms > 5) reasons.push(`The drawing has ${arms} arms around its centre; a plus has four.`);
   }
   return reasons;
 }
@@ -344,6 +388,9 @@ function preparedTensor(source) {
   if (Math.min(inkWidth, inkHeight) < 4 || Math.min(inkWidth, inkHeight) / Math.max(inkWidth, inkHeight) < .18) {
     throw new Error("Draw a complete circle, square, triangle, or plus.");
   }
+  const inkGrid = new Uint8Array(inkWidth * inkHeight);
+  for (const [px, py] of inkPts) inkGrid[(py - y0) * inkWidth + (px - x0)] = 1;
+
   strengths.sort((a, b) => a - b);
   const reference = Math.max(15, strengths[Math.floor(strengths.length * .9)]);
   const pixels = ctx.createImageData(width, height);
@@ -361,7 +408,7 @@ function preparedTensor(source) {
   cropCtx.drawImage(sourceCanvas, x0, y0, inkWidth, inkHeight, Math.floor((32 - outW) / 2),
     Math.floor((32 - outH) / 2), outW, outH);
   const tensorData = Float32Array.from(grayPixels(cropCtx, 32, 32), (value) => 1 - value / 255);
-  return { tensorData, inkPts, inkWidth, inkHeight };
+  return { tensorData, inkPts, inkWidth, inkHeight, inkGrid, x0, y0 };
 }
 
 async function sourceImage() {
@@ -379,8 +426,11 @@ function softmax(logits) {
   return exponential.map((value) => value / sum);
 }
 
-async function assessBrowserOOD(label, tensorData, features, minConf, inkPts, inkW, inkH) {
-  const reasons = checkBrowserGeometry(label, inkPts, inkW, inkH);
+async function assessBrowserOOD(label, tensorData, features, minConf, geomArgs) {
+  const reasons = checkBrowserGeometry(
+    label, geomArgs.inkPts, geomArgs.inkWidth, geomArgs.inkHeight,
+    geomArgs.inkGrid, geomArgs.inkWidth, geomArgs.inkHeight, geomArgs.x0, geomArgs.y0,
+  );
   const diag = [];
   let statFlags = 0;
   const clsCal = oodCalibration?.classes?.[label];
@@ -421,7 +471,7 @@ async function assessBrowserOOD(label, tensorData, features, minConf, inkPts, in
 }
 
 async function analyze() {
-  if (!models) return;
+  if (!models) return null;
   const request = ++revision;
   $("analyze").disabled = true;
   $("result").hidden = true;
@@ -429,11 +479,11 @@ async function analyze() {
   status("Running both classifiers…");
   try {
     const image = await sourceImage();
-    if (request !== revision) return;
-    const { tensorData, inkPts, inkWidth, inkHeight } = preparedTensor(image);
-    const tensor = new ort.Tensor("float32", tensorData, [1, 1, 32, 32]);
+    if (request !== revision) return null;
+    const geom = preparedTensor(image);
+    const tensor = new ort.Tensor("float32", geom.tensorData, [1, 1, 32, 32]);
     const outputs = await Promise.all(models.map((model) => model.run({ image: tensor })));
-    if (request !== revision) return;
+    if (request !== revision) return null;
     const predictions = outputs.map((out) => softmax(out.logits.data));
     const top = predictions.map((list) => list.indexOf(Math.max(...list)));
     for (const [i, prefix] of ["base", "aug"].entries()) {
@@ -450,25 +500,30 @@ async function analyze() {
     }));
     const minConf = Math.min(predictions[0][top[0]], predictions[1][top[1]]);
     const baseFeats = outputs[0].features?.data ?? null;
-    const ood = await assessBrowserOOD(labels[top[0]], tensorData, baseFeats, minConf, inkPts, inkWidth, inkHeight);
+    const ood = await assessBrowserOOD(labels[top[0]], geom.tensorData, baseFeats, minConf, geom);
     $("ood-diag").textContent = ood.diag ? "OOD signals — " + ood.diag : "";
+    let summaryText;
     if ($("ood-toggle").checked && !ood.known) {
       status("⚠ Unknown shape — not a circle, square, triangle, or plus (raw CNN scores shown below).", "unknown");
       $("ood-reasons").replaceChildren(...ood.reasons.map((r) => { const li = document.createElement("li"); li.textContent = r; return li; }));
       $("ood-reasons").hidden = false;
+      summaryText = `Unknown shape (${ood.reasons[0]})`;
     } else {
       const same = top[0] === top[1];
       status(same ? "Both models predict the same shape · Passed OOD Guard." : "Predicted labels differ.", same ? "ok" : "mismatch");
+      summaryText = `Real only: ${labelName(labels[top[0]])} (${percent(predictions[0][top[0]])}), With cVAE: ${labelName(labels[top[1]])} (${percent(predictions[1][top[1]])})`;
     }
     $("result").hidden = false;
+    return summaryText;
   } catch (error) {
     if (request === revision) status(error.message, "error");
+    return `Error: ${error.message}`;
   } finally {
     $("analyze").disabled = !models;
   }
 }
 
-// --- Live cVAE Generator & Morphing in Browser ---
+// --- Live cVAE Generator & Morphing ---
 async function renderLiveCVAE() {
   if (!cvaeDecoder || !cvaePca) return;
   const clsA = $("live-a").value, clsB = $("live-b").value;
@@ -504,7 +559,7 @@ async function renderLiveCVAE() {
   $("live-caption").textContent = alpha === 0 ? `Live ${labelName(clsA)}` : `${labelName(clsA)} (${Math.round((1 - alpha) * 100)}%) → ${labelName(clsB)} (${Math.round(alpha * 100)}%)`;
 }
 
-// --- Multi-shape YOLO11n ONNX Runtime Web ---
+// --- Multi-shape YOLO11n ---
 function nms(boxes, scores, iouThr) {
   const order = scores.map((s, i) => [s, i]).sort((a, b) => b[0] - a[0]).map((x) => x[1]);
   const keep = [];
@@ -522,6 +577,55 @@ function nms(boxes, scores, iouThr) {
     }
   }
   return keep;
+}
+
+function drawYoloFromCache() {
+  if (!lastYoloCache) return 0;
+  const { source, sw, sh, scale, padX, padY, nAnchors, vals } = lastYoloCache;
+  const confThr = parseFloat($("yolo-conf").value);
+  const boxes = [], scores = [], cids = [];
+  for (let i = 0; i < nAnchors; i++) {
+    let bestC = 0, bestS = vals[4 * nAnchors + i];
+    for (let c = 1; c < 4; c++) {
+      const s = vals[(4 + c) * nAnchors + i];
+      if (s > bestS) { bestS = s; bestC = c; }
+    }
+    if (bestS < confThr) continue;
+    const xc = vals[i], yc = vals[nAnchors + i], bw = vals[2 * nAnchors + i], bh = vals[3 * nAnchors + i];
+    boxes.push([
+      Math.max(0, (xc - bw / 2 - padX) / scale), Math.max(0, (yc - bh / 2 - padY) / scale),
+      Math.min(sw, (xc + bw / 2 - padX) / scale), Math.min(sh, (yc + bh / 2 - padY) / scale),
+    ]);
+    scores.push(bestS); cids.push(bestC);
+  }
+  const keep = nms(boxes, scores, 0.45);
+  const outCanvas = $("yolo-out");
+  outCanvas.width = sw; outCanvas.height = sh; outCanvas.hidden = false;
+  const octx = outCanvas.getContext("2d");
+  octx.drawImage(source, 0, 0, sw, sh);
+  const counts = { circle: 0, square: 0, triangle: 0, plus: 0 };
+  const lw = Math.max(2, Math.round(Math.min(sw, sh) * 0.005));
+  const fs = Math.max(14, Math.round(Math.min(sw, sh) * 0.028));
+  octx.font = `bold ${fs}px system-ui, sans-serif`;
+  for (const k of keep) {
+    const [x1, y1, x2, y2] = boxes[k], lbl = labels[cids[k]];
+    counts[lbl]++;
+    octx.strokeStyle = palette[lbl]; octx.lineWidth = lw;
+    octx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    const txt = `${labelName(lbl)} ${Math.round(scores[k] * 100)}%`;
+    const tw = octx.measureText(txt).width + 10, th = fs + 8;
+    const ty = Math.max(0, y1 - th);
+    octx.fillStyle = palette[lbl]; octx.fillRect(x1, ty, tw, th);
+    octx.fillStyle = "#fff"; octx.fillText(txt, x1 + 5, ty + fs);
+  }
+  $("yolo-badges").replaceChildren(
+    ...[`Total: ${keep.length}`, ...labels.map((l) => `${labelName(l)}: ${counts[l]}`)].map((t) => {
+      const s = document.createElement("span"); s.className = "count-badge"; s.textContent = t; return s;
+    })
+  );
+  $("yolo-status").textContent = `Detected ${keep.length} shape(s) on-device with YOLO11n (conf ≥ ${confThr.toFixed(2)}).`;
+  $("yolo-status").className = "result-status ok";
+  return keep.length;
 }
 
 async function runYolo() {
@@ -561,89 +665,144 @@ async function runYolo() {
     const inputName = yoloSession.inputNames[0];
     const out = await yoloSession.run({ [inputName]: new ort.Tensor("float32", chw, [1, 3, S, S]) });
     const raw = out[yoloSession.outputNames[0]];
-    const nAnchors = raw.dims[2], vals = raw.data, confThr = parseFloat($("yolo-conf").value);
-    const boxes = [], scores = [], cids = [];
-    for (let i = 0; i < nAnchors; i++) {
-      let bestC = 0, bestS = vals[4 * nAnchors + i];
-      for (let c = 1; c < 4; c++) {
-        const s = vals[(4 + c) * nAnchors + i];
-        if (s > bestS) { bestS = s; bestC = c; }
-      }
-      if (bestS < confThr) continue;
-      const xc = vals[i], yc = vals[nAnchors + i], bw = vals[2 * nAnchors + i], bh = vals[3 * nAnchors + i];
-      boxes.push([
-        Math.max(0, (xc - bw / 2 - padX) / scale), Math.max(0, (yc - bh / 2 - padY) / scale),
-        Math.min(sw, (xc + bw / 2 - padX) / scale), Math.min(sh, (yc + bh / 2 - padY) / scale),
-      ]);
-      scores.push(bestS); cids.push(bestC);
-    }
-    const keep = nms(boxes, scores, 0.45);
-    const outCanvas = $("yolo-out");
-    outCanvas.width = sw; outCanvas.height = sh; outCanvas.hidden = false;
-    const octx = outCanvas.getContext("2d");
-    octx.drawImage(source, 0, 0, sw, sh);
-    const counts = { circle: 0, square: 0, triangle: 0, plus: 0 };
-    const lw = Math.max(2, Math.round(Math.min(sw, sh) * 0.005));
-    const fs = Math.max(14, Math.round(Math.min(sw, sh) * 0.028));
-    octx.font = `bold ${fs}px system-ui, sans-serif`;
-    for (const k of keep) {
-      const [x1, y1, x2, y2] = boxes[k], lbl = labels[cids[k]];
-      counts[lbl]++;
-      octx.strokeStyle = palette[lbl]; octx.lineWidth = lw;
-      octx.strokeRect(x1, y1, x2 - x1, y2 - y1);
-      const txt = `${labelName(lbl)} ${Math.round(scores[k] * 100)}%`;
-      const tw = octx.measureText(txt).width + 10, th = fs + 8;
-      const ty = Math.max(0, y1 - th);
-      octx.fillStyle = palette[lbl]; octx.fillRect(x1, ty, tw, th);
-      octx.fillStyle = "#fff"; octx.fillText(txt, x1 + 5, ty + fs);
-    }
-    $("yolo-badges").replaceChildren(
-      ...[`Total: ${keep.length}`, ...labels.map((l) => `${labelName(l)}: ${counts[l]}`)].map((t) => {
-        const s = document.createElement("span"); s.className = "count-badge"; s.textContent = t; return s;
-      })
-    );
-    stNode.textContent = `Detected ${keep.length} shape(s) on-device with YOLO11n.`;
-    stNode.className = "result-status ok";
+    lastYoloCache = { source, sw, sh, scale, padX, padY, nAnchors: raw.dims[2], vals: raw.data };
+    return drawYoloFromCache();
   } catch (err) {
     stNode.textContent = err.message;
     stNode.className = "result-status error";
+    return 0;
   } finally {
     $("yolo-run").disabled = false;
   }
 }
 
-// --- Voice (Free Browser Web Speech API) ---
+// --- Global Start / Stop Voice Control with Persistent Visible Result Banner ---
+function showVoiceResult(heard, action, kind = "ok") {
+  const box = $("voice-result");
+  box.className = "voice-result" + (kind === "ok" ? "" : " " + kind);
+  $("voice-heard").textContent = heard ? `Heard: “${heard}”` : "Voice status";
+  $("voice-action").textContent = action;
+  box.hidden = false;
+}
+
+function parseBrowserVoiceCommand(rawText) {
+  const text = rawText.toLowerCase().replace(/[^a-z\u00c0-\u024f\u018f\u0259\s]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!text) return null;
+  const classMap = {
+    circle: ["circle", "round", "oval", "daire", "dairə"],
+    square: ["square", "box", "kvadrat"],
+    triangle: ["triangle", "dry angle", "try and pull", "ucbucaq", "üçbucaq"],
+    plus: ["plus", "cross", "pilus", "üstəgəl", "ustegel"],
+  };
+  let target = null;
+  for (const [lbl, words] of Object.entries(classMap)) {
+    if (words.some((w) => text.includes(w))) { target = lbl; break; }
+  }
+  if (/(detect|multi|yolo|all shape|count|hamisi|hamısı|tap)/.test(text)) return ["detect", null];
+  if (/(generate|create|morph|studio|yarat)/.test(text)) return ["generate", target];
+  if (/(experiment|ablation|result|metric|nəticə|netice)/.test(text)) return ["experiment", null];
+  if (target && /(show|open|gallery|göstər|goster|view|see)/.test(text)) return ["gallery", target];
+  if (/(analy|compar|check|predict|classify|yoxla|müqayisə|muqayise)/.test(text)) return ["analyze", null];
+  if (target) return ["gallery", target];
+  return null;
+}
+
 function setupBrowserVoice() {
   const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const startBtn = $("voice-start"), stopBtn = $("voice-stop"), liveEl = $("voice-live");
+  $("voice-clear").addEventListener("click", () => { $("voice-result").hidden = true; });
   if (!Speech) {
-    $("voice-btn").disabled = true;
-    $("voice-status").textContent = "Browser speech unavailable here; use the local Streamlit app for Gemini Free STT / offline Whisper.";
+    startBtn.disabled = true;
+    liveEl.textContent = "Browser speech recognition requires Chrome/Edge. Use the local Streamlit app for Gemini Free STT & offline Whisper.";
     return;
   }
-  const rec = new Speech();
-  rec.lang = "en-US";
-  rec.interimResults = false;
-  $("voice-btn").addEventListener("click", () => {
-    $("voice-status").textContent = "Listening…";
-    try { rec.start(); } catch {}
-  });
-  rec.onresult = (ev) => {
-    const text = (ev.results[0]?.[0]?.transcript || "").toLowerCase();
-    $("voice-status").textContent = `Heard “${text}”`;
-    if (text.includes("detect") || text.includes("yolo") || text.includes("multi")) {
-      document.querySelector('[data-view="detector"]').click();
+  let rec = null, listening = false, finalTranscript = "", interimTranscript = "";
+
+  async function executeTranscript(text) {
+    const cleaned = text.trim();
+    if (!cleaned) {
+      showVoiceResult("", "No clear speech was captured. Click Start, speak clearly, then click Stop.", "warn");
       return;
     }
-    const cls = labels.find((l) => text.includes(l));
-    if (cls && (text.includes("show") || text.includes("gallery") || text.includes("generate"))) {
+    const cmd = parseBrowserVoiceCommand(cleaned);
+    if (!cmd) {
+      showVoiceResult(cleaned, "Command not recognized — try “analyze drawing”, “show triangles”, “detect shapes”, “generate square”, or “open experiment”.", "warn");
+      return;
+    }
+    const [action, target] = cmd;
+    if (action === "analyze") {
+      document.querySelector('[data-view="demo"]').click();
+      const summary = await analyze();
+      showVoiceResult(cleaned, `Result: Analyzed current shape → ${summary || "done"}`, "ok");
+    } else if (action === "detect") {
+      document.querySelector('[data-view="detector"]').click();
+      const count = await runYolo();
+      showVoiceResult(cleaned, `Result: Opened Multi-shape YOLO → detected ${count} shape(s).`, "ok");
+    } else if (action === "gallery") {
+      const cls = target || "circle";
       document.querySelector('[data-view="gallery"]').click();
       $("gallery-choice").value = cls; refreshGallery();
-      $("live-a").value = cls; renderLiveCVAE();
-      return;
+      showVoiceResult(cleaned, `Result: Opened Generated gallery → ${labelName(cls)}.`, "ok");
+    } else if (action === "generate") {
+      const cls = target || "circle";
+      document.querySelector('[data-view="gallery"]').click();
+      $("live-a").value = cls; $("morph-alpha").value = "0"; liveSeed++;
+      await renderLiveCVAE();
+      showVoiceResult(cleaned, `Result: Generated fresh ${labelName(cls)} in Live cVAE Studio.`, "ok");
+    } else if (action === "experiment") {
+      document.querySelector('[data-view="experiment"]').click();
+      showVoiceResult(cleaned, "Result: Opened Experiment & Ablation results.", "ok");
     }
-    if (text.includes("analy") || text.includes("compare") || text.includes("check")) analyze();
-  };
-  rec.onerror = () => { $("voice-status").textContent = "Could not capture speech; try again."; };
+  }
+
+  startBtn.addEventListener("click", () => {
+    if (listening) return;
+    finalTranscript = ""; interimTranscript = "";
+    rec = new Speech();
+    rec.lang = $("voice-lang").value;
+    rec.continuous = true;
+    rec.interimResults = true;
+    listening = true;
+    startBtn.disabled = true;
+    stopBtn.disabled = false;
+    liveEl.textContent = "● Listening… speak your command, then click Stop Recording";
+    liveEl.classList.add("recording");
+
+    rec.onresult = (ev) => {
+      interimTranscript = "";
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const chunk = ev.results[i][0]?.transcript || "";
+        if (ev.results[i].isFinal) finalTranscript += " " + chunk;
+        else interimTranscript += chunk;
+      }
+      const preview = (finalTranscript + " " + interimTranscript).trim();
+      if (preview) liveEl.textContent = `● Hearing: “${preview}” — click Stop when done`;
+    };
+    rec.onerror = (ev) => {
+      listening = false;
+      startBtn.disabled = false; stopBtn.disabled = true;
+      liveEl.classList.remove("recording");
+      liveEl.textContent = "Click Start, speak a command, then click Stop.";
+      showVoiceResult("", `Microphone / speech error (${ev.error || "unknown"}). Check browser mic permissions.`, "err");
+    };
+    rec.onend = () => {
+      const text = (finalTranscript + " " + interimTranscript).trim();
+      const wasListening = listening;
+      listening = false;
+      startBtn.disabled = false; stopBtn.disabled = true;
+      liveEl.classList.remove("recording");
+      liveEl.textContent = "Click Start, speak a command, then click Stop.";
+      if (wasListening || text) executeTranscript(text);
+    };
+    try { rec.start(); } catch { rec.onerror({ error: "start-failed" }); }
+  });
+
+  stopBtn.addEventListener("click", () => {
+    if (rec && listening) {
+      liveEl.textContent = "Stopping & running command…";
+      try { rec.stop(); } catch {}
+    }
+  });
 }
 
 function refreshGallery() {
@@ -700,6 +859,7 @@ $("live-b").value = "square";
 
 for (const button of document.querySelectorAll("[data-view]")) {
   button.addEventListener("click", () => {
+    if (button.dataset.view !== "demo") stopCamera();
     for (const item of document.querySelectorAll("[data-view]")) {
       const active = item === button;
       item.setAttribute("aria-pressed", String(active));
@@ -710,6 +870,7 @@ for (const button of document.querySelectorAll("[data-view]")) {
 for (const button of document.querySelectorAll("[data-mode]")) {
   button.addEventListener("click", () => {
     mode = button.dataset.mode;
+    if (mode !== "webcam") stopCamera();
     for (const item of document.querySelectorAll("[data-mode]")) {
       const active = item === button;
       item.setAttribute("aria-pressed", String(active));
@@ -722,6 +883,7 @@ for (const button of document.querySelectorAll("[data-mode]")) {
 for (const button of document.querySelectorAll("[data-ymode]")) {
   button.addEventListener("click", () => {
     ymode = button.dataset.ymode;
+    lastYoloCache = null;
     for (const item of document.querySelectorAll("[data-ymode]")) {
       const active = item === button;
       item.setAttribute("aria-pressed", String(active));
@@ -733,10 +895,22 @@ $("example-choice").addEventListener("change", askExample);
 $("gallery-choice").addEventListener("change", refreshGallery);
 $("analyze").addEventListener("click", analyze);
 $("ood-toggle").addEventListener("change", () => { if (models && !$("result").hidden) analyze(); });
-$("yolo-conf").addEventListener("input", () => { $("yolo-conf-val").textContent = parseFloat($("yolo-conf").value).toFixed(2); });
+$("yolo-conf").addEventListener("input", () => {
+  $("yolo-conf-val").textContent = parseFloat($("yolo-conf").value).toFixed(2);
+  if (lastYoloCache) drawYoloFromCache();
+});
 $("yolo-run").addEventListener("click", runYolo);
 for (const id of ["live-a", "live-b", "morph-alpha", "pca-0", "pca-1"]) $(id).addEventListener("input", renderLiveCVAE);
-$("live-resample").addEventListener("click", () => { liveSeed++; renderLiveCVAE(); });
+$("live-resample").addEventListener("click", () => {
+  liveSeed++;
+  $("pca-0").value = (Math.sin(liveSeed * 2.1) * 1.6).toFixed(1);
+  $("pca-1").value = (Math.cos(liveSeed * 3.3) * 1.6).toFixed(1);
+  renderLiveCVAE();
+});
+$("live-reset").addEventListener("click", () => {
+  liveSeed = 0; $("pca-0").value = "0"; $("pca-1").value = "0"; $("morph-alpha").value = "0";
+  renderLiveCVAE();
+});
 
 $("photo").addEventListener("change", () => {
   if (objectUrl) URL.revokeObjectURL(objectUrl);
@@ -752,6 +926,7 @@ $("photo").addEventListener("change", () => {
 
 $("yolo-file").addEventListener("change", () => {
   if (yoloUploadUrl) URL.revokeObjectURL(yoloUploadUrl);
+  lastYoloCache = null;
   const f = $("yolo-file").files[0] || null;
   yoloUploadUrl = f ? URL.createObjectURL(f) : null;
   $("yolo-upload-img").hidden = !yoloUploadUrl;
@@ -764,10 +939,12 @@ $("cam-start").addEventListener("click", async () => {
     $("cam-video").srcObject = camStream;
     $("cam-video").hidden = false;
     $("cam-capture").disabled = false;
+    $("cam-stop").disabled = false;
   } catch {
     status("Camera permission was denied or unavailable on this browser.", "error");
   }
 });
+$("cam-stop").addEventListener("click", stopCamera);
 $("cam-capture").addEventListener("click", () => {
   const v = $("cam-video"), snap = $("cam-snap");
   const s = Math.min(v.videoWidth, v.videoHeight);
@@ -778,9 +955,9 @@ $("cam-capture").addEventListener("click", () => {
 });
 
 wireDrawingPad(pad, pen, () => { hasDrawing = true; resetPrediction(); });
-wireDrawingPad(yoloPad, yoloPen, () => { hasYoloDrawing = true; });
+wireDrawingPad(yoloPad, yoloPen, () => { hasYoloDrawing = true; lastYoloCache = null; });
 $("clear").addEventListener("click", () => { initPad(pad, pen, () => { hasDrawing = false; }); resetPrediction(); });
-$("yolo-clear").addEventListener("click", () => initPad(yoloPad, yoloPen, () => { hasYoloDrawing = false; }));
+$("yolo-clear").addEventListener("click", () => { initPad(yoloPad, yoloPen, () => { hasYoloDrawing = false; }); lastYoloCache = null; });
 initPad(pad, pen, () => { hasDrawing = false; });
 initPad(yoloPad, yoloPen, () => { hasYoloDrawing = false; });
 setupBrowserVoice();

@@ -19,7 +19,7 @@ def copy_items(destination: Path, *sources: Path) -> None:
             continue
         target = destination / source.name
         if source.is_dir():
-            shutil.copytree(source, target, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store"))
+            shutil.copytree(source, target, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store", "secrets.toml"))
         else:
             shutil.copyfile(source, target)
 
@@ -190,7 +190,7 @@ def build_package(
         "## Package Contents\n"
         "- `01 Dataset/` — Private 58 HEIC originals, 320 reviewed sheet-grouped crops, SHA-256 provenance, split counts, YOLO split summary.\n"
         "- `02 Model training/` — Full PyTorch training, Option 4 ablation, OOD benchmark, and YOLO11n scripts + saved checkpoints.\n"
-        "- `03 Results/` — Primary 3-seed metrics, confusion matrices, representative errors, Option 4 ablation (`1.000` Macro F1), OOD benchmark (`98.6%` rejection), and YOLO11n mAP (`1.000` mAP@0.5).\n"
+        "- `03 Results/` — Primary 3-seed metrics, confusion matrices, representative errors, Option 4 ablation (`1.000` Macro F1), OOD benchmark (`98.9%` rejection, `100%` trapezoids), and YOLO11n mAP (`1.000` mAP@0.5).\n"
         "- `04 Demo application/` — Standalone CPU Streamlit app (`app.py`), exported ONNX bundle, examples, and launch README.\n"
         "- `05 Short report/` — 6-page Final Course Report PDF.\n"
         "- `Presentation/` — Editable 10-slide PowerPoint (`.pptx`) and PDF copy.\n\n"

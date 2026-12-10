@@ -27,15 +27,15 @@
   },
   "synthetic_known_retention": 0.925,
   "ood_total": 440,
-  "ood_rejected": 434,
-  "ood_rejection_rate": 0.9863636363636363,
-  "trapezoid_rejection_rate": 0.95,
+  "ood_rejected": 435,
+  "ood_rejection_rate": 0.9886363636363636,
+  "trapezoid_rejection_rate": 1.0,
   "right_trapezoid_rejection_rate": 1.0,
   "ood_by_kind": {
     "trapezoid": {
-      "rejected": 19,
+      "rejected": 20,
       "total": 20,
-      "rejection_rate": 0.95,
+      "rejection_rate": 1.0,
       "raw_cnn_guesses": {
         "circle": 9,
         "triangle": 6,

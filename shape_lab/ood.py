@@ -288,6 +288,8 @@ def check_geometry(label: str, g: dict, limits: dict = LIMITS) -> list[str]:
             reasons.append(f"The outline does not fill a triangle (fit {g['triangle_fill']:.2f}).")
         if g["hull_corners"] > limits["triangle_corners_max"]:
             reasons.append(f"The outline has {g['hull_corners']} corners; a triangle has three.")
+        elif g["hull_corners"] == 4 and g.get("quad_min_side", 0.0) >= 0.24 and g["triangle_fill"] < 0.93:
+            reasons.append("The outline has four clear sides (like a trapezoid), not a triangle.")
         if g["closed"] >= limits["closed_min"] and g["solidity"] < limits["triangle_solidity_min"]:
             reasons.append("The outline is indented too much to be a triangle.")
     elif label == "circle":

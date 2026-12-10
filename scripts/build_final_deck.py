@@ -189,7 +189,7 @@ def build_deck(
               f"• Trapezoid: {ood['trapezoid_rejection_rate']:.0%}  |  Right trapezoid: {ood['right_trapezoid_rejection_rate']:.0%}  |  Star/Heart: 100%",
           6.95, 2.38, 5.5, 1.65, size=12.0, color=INK)
     _picture_fit(s4, ood_dir / "ood_examples.png", 0.68, 4.25, 11.95, 2.65)
-    _notes(s4, "Explain why a closed-world softmax labels a trapezoid as a square, and show how our 3-signal OOD guard catches trapezoids, stars, hearts, and pentagons at 98.6% rejection while keeping 97.9% of real test shapes.")
+    _notes(s4, f"Explain why a closed-world softmax labels a trapezoid as a square, and show how our 3-signal OOD guard catches trapezoids, stars, hearts, and pentagons at {ood['ood_rejection_rate']:.1%} rejection ({ood['trapezoid_rejection_rate']:.0%} trapezoids) while keeping {ood['real_test_retention']:.1%} of real test shapes.")
 
     # --- Slide 5: Controlled Method ---
     s5 = prs.slides.add_slide(blank)
@@ -303,7 +303,7 @@ def build_deck(
         ("2. Ablation Breakthrough", TEAL, LIGHT_MINT,
          "Testing the failure hypothesis with Soft Dice + lower KL (β=0.0004) sharpened synthetic strokes and achieved 1.000 Macro F1 across all 3 seeds."),
         ("3. Real-World Safety (OOD)", CRIMSON, LIGHT_RED,
-         "3-signal Unknown-Shape Guard (polygon geometry + cVAE recon + CNN distance) rejects 98.6% of 22 unseen shapes (95–100% trapezoids) while keeping 97.9% of real shapes."),
+         f"3-signal Unknown-Shape Guard (polygon geometry + cVAE recon + CNN distance) rejects {ood['ood_rejection_rate']:.1%} of 22 unseen shapes ({ood['trapezoid_rejection_rate']:.0%} trapezoids) while keeping {ood['real_test_retention']:.1%} of real shapes."),
         ("4. Bonus YOLO + Full App", NAVY, WHITE,
          "Fine-tuned YOLO11n hit 1.000 mAP@0.5 on held-out sheets & free-form pages; all 5 ONNX models run live in Streamlit & GitHub Pages with Grad-CAM, Webcam & Gemini/Whisper STT."),
     ]

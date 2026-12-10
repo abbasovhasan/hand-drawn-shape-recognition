@@ -406,7 +406,7 @@ class FinalReport:
             "Learning Structured Output Representation using Deep Conditional Generative Models (NeurIPS).<br/>"
             '3. <link href="https://docs.ultralytics.com/models/yolo11/" color="' + BLUE + '">Ultralytics YOLO11n</link> (COCO-pretrained detection backbone, fine-tuned on author-captured shape sheets).<br/>'
             '4. <link href="https://github.com/SYSTRAN/faster-whisper" color="' + BLUE + '">Faster Whisper</link> (tiny.en offline CPU speech recognition) &amp; '
-            '<link href="https://ai.google.dev/" color="' + BLUE + '">Google GenAI / Gemini 2.5 Flash</link> (free-tier multimodal STT).<br/>'
+            '<link href="https://ai.google.dev/" color="' + BLUE + '">Google GenAI / Gemini 3.5 Flash Lite</link> (free-tier multimodal STT).<br/>'
             '5. <link href="https://onnxruntime.ai/" color="' + BLUE + '">ONNX Runtime</link> &amp; '
             '<link href="https://docs.streamlit.io/" color="' + BLUE + '">Streamlit</link> (cross-platform CPU &amp; WebAssembly inference).',
             size=8.6, tone=MUTED, gap=2,

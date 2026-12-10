@@ -46,6 +46,23 @@ select,input[type="file"] {width:100%; max-width:28rem; padding:.55rem .7rem; co
 .toggle-row {display:flex; align-items:center; gap:.5rem; margin:.65rem 0 .2rem; font-size:.9rem; font-weight:550; cursor:pointer;}
 .btn-row {display:flex; flex-wrap:wrap; gap:.5rem; margin:.5rem 0; align-items:center;}
 .voice-bar {display:flex; flex-wrap:wrap; align-items:center; gap:.6rem; margin-top:.75rem;}
+.voice-panel {margin:.75rem 0 .25rem; padding:.85rem 1.05rem; background:#f8fbff;}
+.voice-controls {display:flex; flex-wrap:wrap; align-items:center; gap:.55rem;}
+.rec-btn {font-weight:650; font-size:.9rem; border-radius:.55rem; padding:.48rem .9rem; border:1px solid transparent; color:#fff;}
+.rec-btn.start {background:#3158bd;}
+.rec-btn.start:hover:not(:disabled) {background:#2448a6;}
+.rec-btn.stop {background:#c6372b;}
+.rec-btn.stop:hover:not(:disabled) {background:#9f271e;}
+.rec-btn:disabled {opacity:.42; cursor:not-allowed;}
+.lang-select {width:auto; max-width:13rem; padding:.44rem .6rem; font-size:.88rem;}
+.voice-live {font-size:.88rem; color:#455b7e; flex:1; min-width:12rem;}
+.voice-live.recording {color:#b82c21; font-weight:650;}
+.voice-result {margin-top:.7rem; padding:.68rem .9rem; border-radius:.68rem; border:1px solid #cde9df; background:#eef9f4; color:#16483e;}
+.voice-result.warn {border-color:#f3cfa6; background:#fff6ea; color:#75420e;}
+.voice-result.err {border-color:#f4c2bc; background:#fdecea; color:#8a231b;}
+.voice-result-head {display:flex; justify-content:space-between; align-items:center; gap:.5rem;}
+.voice-result-action {font-size:.9rem; margin-top:.22rem;}
+.icon-btn {background:transparent; border:1px solid #00000022; border-radius:.4rem; padding:.15rem .45rem; font-size:.85rem; color:inherit;}
 .wide-preview,#yolo-pad {display:block; width:100%; max-width:34rem; border:1px solid #d5e0f0; border-radius:.65rem; background:#fff; margin:.65rem 0;}
 #yolo-pad {touch-action:none; cursor:crosshair; height:auto;}
 #live-canvas {width:140px; height:140px; image-rendering:pixelated; border:1px solid #dbe5f3; border-radius:.5rem; background:#fff;}

@@ -189,6 +189,16 @@ class ModelPair:
             calibration=self.ood_calibration,
         )
 
+    def reconstruct_for_class(self, image: PreparedShape, label: str) -> Image.Image | None:
+        """Render the cVAE's best attempt to rebuild ``image`` as ``label`` (visual OOD aid)."""
+        if self.cvae_recon is None or label not in LABELS:
+            return None
+        cond = np.zeros((1, len(LABELS)), dtype=np.float32)
+        cond[0, LABELS.index(label)] = 1.0
+        recon = self.cvae_recon.run(["reconstruction"], {"image": image.tensor, "condition": cond})[0][0, 0]
+        arr = np.clip(np.round(recon * 255.0), 0, 255).astype(np.uint8)
+        return ImageOps.invert(Image.fromarray(arr)).resize((256, 256), Image.Resampling.NEAREST)
+
     def grad_cam(self, image: PreparedShape, predictions: dict[str, Prediction], arm: str) -> Image.Image | None:
         """Compute exact analytical Grad-CAM overlay for ``arm`` without PyTorch."""
         pred = predictions.get(arm)

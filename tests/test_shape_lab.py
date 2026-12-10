@@ -21,7 +21,14 @@ from shape_lab.detector import MultiShapeDetector
 from shape_lab.inference import ModelPair
 from shape_lab.preprocess import ImageInputError, prepare_shape
 from shape_lab.sketch import render
-from shape_lab.voice import parse_command, parse_gemini_json, transcribe_with_fallback, validate_audio
+from shape_lab.voice import (
+    _decode_audio,
+    describe_command,
+    parse_command,
+    parse_gemini_json,
+    transcribe_with_fallback,
+    validate_audio,
+)
 
 BUNDLE = ROOT / "demo_assets" / "model_bundle"
 EXAMPLES = ROOT / "demo_assets" / "examples"
@@ -114,12 +121,35 @@ def test_voice_fuzzy_whisper_and_gemini_json_routing():
     # Gemini JSON structured parser
     txt, cmd = parse_gemini_json('```json\n{"transcript": "üçbucaqları göstər", "action": "gallery", "target_class": "triangle"}\n```')
     assert txt == "üçbucaqları göstər" and cmd == ("gallery", "triangle")
-    # Audio validation + graceful offline fallback when Gemini key missing
+    # Audio validation + quiet microphone normalization + transparent Gemini missing-key fallback
     wav = _make_wav(1.0)
     validate_audio(wav)
-    res = transcribe_with_fallback(wav, engine="auto", api_key="", whisper_loader=lambda: _DummyWhisper())
+    res = transcribe_with_fallback(wav, engine="gemini", api_key="", whisper_loader=lambda: _DummyWhisper())
     assert res.command == ("gallery", "circle")
     assert "offline" in res.engine.lower()
+    assert "GEMINI_API_KEY" in res.note
+    assert "Circle" in describe_command(res.command)
+
+    # Quiet microphone (RMS ~40) surrounded by silence should normalize cleanly instead of failing
+    t_sig = np.linspace(0, 0.8, 12800, endpoint=False)
+    quiet = np.concatenate([
+        np.zeros(8000, dtype=np.float32),
+        (55.0 * np.sin(2 * np.pi * 300 * t_sig)).astype(np.float32),
+        np.zeros(8000, dtype=np.float32),
+    ]).astype("<i2")
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(quiet.tobytes())
+    norm = _decode_audio(buf.getvalue())
+    assert float(np.abs(norm).max()) > 0.80
+    assert len(norm) < len(quiet)  # leading/trailing silence trimmed!
+
+
+def test_cvae_reconstruct_for_class_visual_ood():
+    models = ModelPair(BUNDLE)
+    prep = prepare_shape(EXAMPLES / "square.png")
+    recon = models.reconstruct_for_class(prep, "square")
+    assert recon is not None and recon.size == (256, 256)
 
 
 class _DummySegment:

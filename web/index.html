@@ -19,6 +19,26 @@
       <div class="symbols" aria-hidden="true"><span>○</span><span>□</span><span>△</span><span>+</span></div>
     </header>
     <p class="notice" id="package-status" role="status">Loading models in browser…</p>
+
+    <section class="panel voice-panel" aria-label="Voice control">
+      <div class="voice-controls">
+        <button id="voice-start" class="rec-btn start" type="button">🎙 Start Recording</button>
+        <button id="voice-stop" class="rec-btn stop" type="button" disabled>⏹ Stop Recording</button>
+        <select id="voice-lang" class="lang-select" aria-label="Voice language">
+          <option value="en-US">English (en-US)</option>
+          <option value="az-AZ">Azərbaycanca (az-AZ)</option>
+        </select>
+        <span id="voice-live" class="voice-live">Click Start, speak a command (e.g. “analyze drawing”, “show triangles”, “detect shapes”), then click Stop.</span>
+      </div>
+      <div id="voice-result" class="voice-result" hidden>
+        <div class="voice-result-head">
+          <strong id="voice-heard"></strong>
+          <button id="voice-clear" class="icon-btn" type="button" title="Clear voice result">✕</button>
+        </div>
+        <div id="voice-action" class="voice-result-action"></div>
+      </div>
+    </section>
+
     <nav class="tabs" aria-label="Project sections">
       <button type="button" aria-pressed="true" data-view="demo">Try a shape</button>
       <button type="button" aria-pressed="false" data-view="detector">Multi-shape YOLO</button>
@@ -59,14 +79,11 @@
             <div class="btn-row">
               <button id="cam-start" class="secondary" type="button">Start camera</button>
               <button id="cam-capture" class="secondary" type="button" disabled>Capture frame</button>
+              <button id="cam-stop" class="secondary" type="button" disabled>Stop camera</button>
             </div>
           </div>
           <label class="toggle-row"><input id="ood-toggle" type="checkbox" checked> Unknown-shape (OOD) guard (rejects trapezoids &amp; random drawings)</label>
           <button id="analyze" class="primary" type="button" disabled>Analyze shape</button>
-          <div class="voice-bar">
-            <button id="voice-btn" class="secondary" type="button">🎤 Voice command (Browser STT)</button>
-            <span id="voice-status" class="hint">Try “analyze drawing”, “show triangles”, or “detect shapes”.</span>
-          </div>
         </section>
 
         <section class="panel" aria-labelledby="comparison-title">
@@ -101,7 +118,7 @@
             <button type="button" aria-pressed="false" data-ymode="upload">Upload photo</button>
           </div>
           <div id="yolo-example-box">
-            <img id="yolo-example-img" class="wide-preview" src="examples/multi_shape_example.jpg" alt="Held-out multi-shape page">
+            <img id="yolo-example-img" class="wide-preview" src="examples/multi_shape_example.jpg" alt="Multi-shape example page">
           </div>
           <div id="yolo-draw-box" hidden>
             <p class="hint">Draw 2–6 shapes spaced apart on the wide canvas.</p>
@@ -140,7 +157,10 @@
           <input id="pca-0" type="range" min="-2.2" max="2.2" step="0.1" value="0">
           <label for="pca-1">Style axis 2: <strong id="pca-1-val">0.0</strong></label>
           <input id="pca-1" type="range" min="-2.2" max="2.2" step="0.1" value="0">
-          <button id="live-resample" class="secondary" type="button">Resample random latent</button>
+          <div class="btn-row">
+            <button id="live-resample" class="secondary" type="button">Resample style</button>
+            <button id="live-reset" class="secondary" type="button">Reset to mean</button>
+          </div>
           <figure class="crop"><canvas id="live-canvas" width="32" height="32"></canvas><figcaption id="live-caption">Live cVAE sample</figcaption></figure>
         </div>
         <div>

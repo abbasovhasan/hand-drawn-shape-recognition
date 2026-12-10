@@ -3,10 +3,11 @@
 Features:
 - Side-by-side comparison of Real-only CNN vs. cVAE-augmented CNN (CPU ONNX Runtime)
 - Hybrid 3-signal Unknown-Shape (OOD) Guard rejecting trapezoids (trapesiya) & unseen shapes
-- Exact analytical Grad-CAM explainability overlays for both CNNs
+- Exact analytical LayerCAM / Grad-CAM explainability overlays for both CNNs
 - +5 Bonus YOLO11n Multi-Shape Object Detector (ONNX Runtime, multi-shape canvas / photo / webcam)
 - Live cVAE Studio (PCA style sliders + smooth class morphing via ONNX decoder) + curated gallery
-- Free-tier Gemini STT (English & Azerbaijani) with automatic offline Whisper Tiny fallback
+- Global Start/Stop Voice Control Bar with live mic meter, free-tier Gemini STT (EN & AZ),
+  automatic offline Whisper Tiny fallback, and a persistent Voice Result Banner across all tabs
 - Live Webcam capture, photo upload (JPG/PNG/HEIC), interactive drawing canvas
 """
 
@@ -21,6 +22,7 @@ import json
 import os
 from pathlib import Path
 
+import numpy as np
 from PIL import Image
 import streamlit as st
 
@@ -29,7 +31,12 @@ from shape_lab.detector import MultiShapeDetector
 from shape_lab.inference import ModelPair, Prediction
 from shape_lab.ood import OODResult
 from shape_lab.preprocess import ImageInputError, PreparedShape, prepare_shape, read_image
-from shape_lab.voice import load_voice_model, transcribe_with_fallback, validate_audio
+from shape_lab.voice import (
+    describe_command,
+    load_voice_model,
+    transcribe_with_fallback,
+    validate_audio,
+)
 
 ROOT = Path(__file__).resolve().parent
 ASSETS = Path(os.environ.get("SHAPE_ASSET_DIR", ROOT / "demo_assets"))
@@ -62,7 +69,34 @@ button {font:inherit; font-size:.87rem; font-weight:600; border:1px solid #c3d2e
         background:#fff; color:#213a62; padding:.4rem .75rem; cursor:pointer;}
 button:hover {background:#e2ecfe;}
 """
-WIDE_CANVAS_CSS = CANVAS_CSS.replace("width:min(100%,18rem); height:auto; aspect-ratio:1;", "width:100%; height:auto; aspect-ratio:560/360;")
+WIDE_CANVAS_CSS = CANVAS_CSS.replace(
+    "width:min(100%,18rem); height:auto; aspect-ratio:1;",
+    "width:100%; height:auto; aspect-ratio:560/360;",
+)
+RECORDER_HTML = """
+<div class="rec-wrap">
+  <div class="rec-controls">
+    <button type="button" class="rec-btn start" data-action="start">🎙 Start Recording</button>
+    <button type="button" class="rec-btn stop" data-action="stop" disabled>⏹ Stop Recording</button>
+    <span class="rec-status" data-role="status">Click Start, speak a command, then click Stop</span>
+  </div>
+  <div class="rec-meter"><div class="rec-meter-fill" data-role="meter"></div></div>
+</div>
+"""
+RECORDER_CSS = """
+.rec-wrap {display:flex; flex-direction:column; gap:.45rem; background:#f2f6ff; border:1px solid #d1def2; border-radius:.75rem; padding:.65rem .8rem;}
+.rec-controls {display:flex; flex-wrap:wrap; align-items:center; gap:.55rem;}
+.rec-btn {font:inherit; font-size:.88rem; font-weight:650; border-radius:.55rem; padding:.45rem .85rem; cursor:pointer; border:1px solid transparent;}
+.rec-btn.start {background:#3158bd; color:#fff;}
+.rec-btn.start:hover:not(:disabled) {background:#23449b;}
+.rec-btn.stop {background:#c6372b; color:#fff;}
+.rec-btn.stop:hover:not(:disabled) {background:#9f271e;}
+.rec-btn:disabled {opacity:.42; cursor:not-allowed;}
+.rec-status {font-size:.86rem; color:#334a70; font-weight:550;}
+.rec-status.live {color:#b82c21; font-weight:700;}
+.rec-meter {width:100%; height:7px; border-radius:999px; background:#dce6f7; overflow:hidden;}
+.rec-meter-fill {height:100%; width:0%; background:linear-gradient(90deg, #3158bd, #0e8a75); transition:width 60ms linear;}
+"""
 
 
 @dataclass(frozen=True)
@@ -106,11 +140,19 @@ def wide_canvas_component():
     )
 
 
-def _decode_canvas(png: str | None) -> bytes | None:
-    if not png or not png.startswith("data:image/png;base64,"):
+@st.cache_resource
+def recorder_component():
+    return st.components.v2.component(
+        "shape_voice_recorder", html=RECORDER_HTML, css=RECORDER_CSS,
+        js=(SOURCE / "recorder.js").read_text(encoding="utf-8"),
+    )
+
+
+def _decode_data_url(data_url: str | None, prefix: str) -> bytes | None:
+    if not data_url or not data_url.startswith(prefix):
         return None
     try:
-        return base64.b64decode(png.split(",", 1)[1], validate=True)
+        return base64.b64decode(data_url.split(",", 1)[1], validate=True)
     except ValueError:
         return None
 
@@ -123,7 +165,7 @@ def _canvas(key: str = "shape_sketch", state_key: str = "last_sketch", wide: boo
     )
     if result.png is not None:
         st.session_state[state_key] = result.png
-    return _decode_canvas(st.session_state.get(state_key))
+    return _decode_data_url(st.session_state.get(state_key), "data:image/png;base64,")
 
 
 def _default_gemini_key() -> str:
@@ -147,13 +189,13 @@ def _sidebar_settings() -> tuple[str, bool, bool]:
         show_cam = st.toggle(
             "Show Grad-CAM heatmaps",
             value=True,
-            help="Overlays exact analytical Class Activation Maps showing which strokes drove each CNN.",
+            help="Overlays exact analytical LayerCAM heatmaps showing which strokes drove each CNN.",
         )
         st.divider()
         st.markdown("#### Voice STT (Free)")
         st.caption(
-            "Use Google AI Studio's free-tier Gemini API (English & Azerbaijani) "
-            "or leave empty for 100% offline Whisper Tiny."
+            "Paste a free Google AI Studio key for Gemini 3.5 Flash Lite STT (English & Azerbaijani), "
+            "or leave empty for 100% offline Whisper Tiny (English)."
         )
         preset = _default_gemini_key()
         api_key = st.text_input(
@@ -187,6 +229,138 @@ def _hero() -> None:
     """)
 
 
+def _process_voice_wav(wav_bytes: bytes, engine: str, gemini_key: str) -> None:
+    """Transcribe WAV bytes, persist visible result banner, and route to the target tab/action."""
+    try:
+        validate_audio(wav_bytes)
+        spinner = (
+            "Transcribing with Gemini Free STT…"
+            if (engine != "whisper" and gemini_key)
+            else "Transcribing offline with Whisper Tiny…"
+        )
+        with st.spinner(spinner):
+            result = transcribe_with_fallback(
+                wav_bytes,
+                engine=engine,
+                api_key=gemini_key,
+                whisper_loader=get_voice_model,
+            )
+    except ValueError as err:
+        st.session_state.voice_feedback = {
+            "status": "err",
+            "transcript": "",
+            "engine": "Audio check",
+            "action_text": str(err),
+            "note": "",
+        }
+        return
+    except (OSError, RuntimeError, ImportError) as err:
+        st.session_state.voice_feedback = {
+            "status": "err",
+            "transcript": "",
+            "engine": "Voice unavailable",
+            "action_text": f"Voice transcription is unavailable on this device ({type(err).__name__}).",
+            "note": "",
+        }
+        return
+
+    action_text = describe_command(result.command)
+    st.session_state.voice_feedback = {
+        "status": "ok" if result.command is not None else "warn",
+        "transcript": result.transcript or "(empty transcript)",
+        "engine": result.engine,
+        "action_text": action_text,
+        "note": result.note,
+    }
+    if result.command is None:
+        return
+
+    action, target = result.command
+    if action == "analyze":
+        st.session_state.pending_section = SECTIONS[0]
+        st.session_state.pending_voice_analyze = True
+    elif action == "detect":
+        st.session_state.pending_section = SECTIONS[1]
+        st.session_state.pending_voice_detect = True
+    elif action == "gallery":
+        st.session_state.pending_section = SECTIONS[2]
+        st.session_state.pending_gallery_mode = "Curated gallery"
+        if target in LABELS:
+            st.session_state.pending_gallery_class = target
+    elif action == "generate":
+        st.session_state.pending_section = SECTIONS[2]
+        st.session_state.pending_gallery_mode = "Live cVAE Studio"
+        if target in LABELS:
+            st.session_state.pending_live_class = target
+    elif action == "experiment":
+        st.session_state.pending_section = SECTIONS[3]
+    st.rerun()
+
+
+def _voice_bar(gemini_key: str) -> None:
+    """Global Start/Stop Voice Control Bar + Persistent Result Banner visible across all tabs."""
+    with st.container(border=True):
+        top_left, top_right = st.columns([1.45, 1.0], gap="medium")
+        with top_left:
+            st.markdown("**Voice Control (Start / Stop Recording)**")
+            clip_res = recorder_component()(
+                key="global_voice_recorder",
+                default={"clip": None},
+                on_clip_change=lambda: None,
+            )
+        with top_right:
+            engine_label = st.radio(
+                "Speech engine",
+                ["Auto (Gemini if key set, else Whisper)", "Gemini Free STT (EN / AZ)", "Whisper Tiny (Offline EN)"],
+                key="voice_engine_choice",
+            )
+            st.caption(
+                "Try: “analyze drawing”, “show triangles”, “detect multiple shapes”, “generate square”, “open experiment” "
+                "· AZ (Gemini): “şəkli yoxla”, “üçbucaqları göstər”, “bütün fiqurları tap”."
+            )
+        engine = (
+            "auto" if engine_label.startswith("Auto")
+            else ("gemini" if engine_label.startswith("Gemini") else "whisper")
+        )
+
+        # Process brand-new Start/Stop clip automatically
+        clip = clip_res.clip if hasattr(clip_res, "clip") else None
+        if isinstance(clip, dict) and clip.get("seq") and clip.get("seq") != st.session_state.get("last_voice_seq"):
+            st.session_state.last_voice_seq = clip["seq"]
+            wav_bytes = _decode_data_url(clip.get("wav"), "data:audio/wav;base64,")
+            if wav_bytes is not None:
+                _process_voice_wav(wav_bytes, engine, gemini_key)
+
+        # Persistent Voice Result Banner (stays visible after tab switches & reruns!)
+        fb = st.session_state.get("voice_feedback")
+        if fb:
+            b_col, x_col = st.columns([11, 1])
+            with b_col:
+                cls = "" if fb["status"] == "ok" else (" warn" if fb["status"] == "warn" else " err")
+                quote = f"Heard: “{escape(fb['transcript'])}”" if fb["transcript"] else "Voice status"
+                note_html = f'<div class="voice-note">{escape(fb["note"])}</div>' if fb.get("note") else ""
+                st.html(f"""
+                <div class="voice-banner{cls}">
+                  <div class="voice-banner-top">
+                    <span class="voice-quote">{quote}</span>
+                    <span class="voice-engine">{escape(fb['engine'])}</span>
+                  </div>
+                  <div class="voice-action"><b>Result:</b> {escape(fb['action_text'])}</div>
+                  {note_html}
+                </div>
+                """)
+            with x_col:
+                if st.button("✕", key="dismiss_voice_banner", help="Clear voice result"):
+                    st.session_state.pop("voice_feedback", None)
+                    st.rerun()
+
+        # Fallback native audio widget in case a locked-down browser blocks AudioContext
+        with st.expander("Alternative microphone input (Streamlit native recorder)", expanded=False):
+            native = st.audio_input("Record audio clip", sample_rate=16000, key="fallback_audio_input")
+            if st.button("Transcribe native clip", disabled=native is None) and native is not None:
+                _process_voice_wav(native.getvalue(), engine, gemini_key)
+
+
 def _image_input() -> tuple[bytes | None, str]:
     mode = st.radio("Input method", ["Example", "Draw a shape", "Upload photo", "Webcam"], horizontal=True)
     if mode == "Draw a shape":
@@ -209,67 +383,8 @@ def _image_input() -> tuple[bytes | None, str]:
     return path.read_bytes(), mode
 
 
-def _listen(gemini_key: str) -> tuple[str, str | None] | None:
-    with st.expander("Voice commands (Gemini Free STT / Offline Whisper)", expanded=False):
-        engine_label = st.radio(
-            "Speech engine",
-            ["Auto (Gemini if key set, else Whisper)", "Gemini Free STT (EN / AZ)", "Whisper Tiny (Offline EN)"],
-            horizontal=True,
-        )
-        engine = "auto" if engine_label.startswith("Auto") else ("gemini" if engine_label.startswith("Gemini") else "whisper")
-        st.caption(
-            "English: “analyze drawing”, “show triangles”, “detect multiple shapes”, “generate circle”. "
-            "Azerbaijani (Gemini): “şəkli yoxla”, “üçbucaqları göstər”, “bütün fiqurları tap”."
-        )
-        recording = st.audio_input("Record one voice command", sample_rate=16000)
-        if st.button("Transcribe and run", disabled=recording is None) and recording is not None:
-            try:
-                voice_bytes = recording.getvalue()
-                validate_audio(voice_bytes)
-                spinner = "Transcribing with Gemini Free STT…" if (engine != "whisper" and gemini_key) else "Transcribing offline with Whisper Tiny…"
-                with st.spinner(spinner):
-                    result = transcribe_with_fallback(
-                        voice_bytes,
-                        engine=engine,
-                        api_key=gemini_key,
-                        whisper_loader=get_voice_model,
-                    )
-                st.session_state.last_transcript = f"{result.transcript} ({result.engine})"
-                if result.note:
-                    st.info(result.note)
-                if result.command is not None:
-                    st.success(f"Heard “{result.transcript}” via {result.engine}")
-                    return result.command
-                st.info(f"Heard “{result.transcript}” — try one of the commands above, or use the controls.")
-            except ValueError as error:
-                st.info(str(error))
-            except (OSError, RuntimeError, ImportError):
-                st.info("Voice is unavailable on this device. Use the upload, drawing, webcam, or gallery controls.")
-        if st.session_state.get("last_transcript"):
-            st.caption(f"Last transcript: {st.session_state['last_transcript']}")
-    return None
-
-
-def _prediction_cards(analysis: Analysis, ood_enabled: bool) -> None:
-    predictions = analysis.predictions
-    ood = analysis.ood
-    if ood_enabled and not ood.known:
-        st.html(f'<div class="shape-status unknown">⚠ {escape(ood.headline)}</div>')
-        items = "".join(f"<li>{escape(reason)}</li>" for reason in ood.reasons)
-        st.html(f'<ul class="ood-reasons">{items}</ul>')
-        with st.expander("Inspect raw 4-class CNN probabilities & OOD diagnostics", expanded=False):
-            _render_raw_scores(predictions, ood)
-        return
-
-    disagree = predictions["real_only"].label != predictions["augmented"].label
-    state = "Predicted labels differ" if disagree else "Both models predict the same shape"
-    if ood_enabled:
-        state += " · Passed Unknown-Shape Guard"
-    st.html(f'<div class="shape-status{" disagree" if disagree else ""}">{escape(state)}</div>')
-    _render_raw_scores(predictions, ood)
-
-
-def _render_raw_scores(predictions: dict[str, Prediction], ood: OODResult) -> None:
+def _render_raw_scores(models: ModelPair, analysis: Analysis) -> None:
+    predictions, ood = analysis.predictions, analysis.ood
     for column, (arm, result) in zip(st.columns(2), predictions.items()):
         with column:
             st.html(f"""
@@ -301,66 +416,75 @@ def _render_raw_scores(predictions: dict[str, Prediction], ood: OODResult) -> No
             parts.append(f"CNN feature dist: {s['value']:.2f} (limit {s['threshold']:.2f})")
         if parts:
             st.caption("OOD signals — " + " · ".join(parts))
+    if not ood.known:
+        recon_img = models.reconstruct_for_class(analysis.image, ood.label)
+        if recon_img is not None:
+            c1, c2 = st.columns(2)
+            c1.image(analysis.image.display_crop(), caption="Your 32 × 32 input", width=150)
+            c2.image(recon_img, caption=f"cVAE attempt as {LABEL_NAMES[ood.label]}", width=150)
 
 
-def _route_voice_command(command: tuple[str, str | None] | None) -> bool:
-    if not command:
-        return False
-    action, target = command
-    if action == "analyze":
-        return True
-    if action == "gallery":
-        st.session_state.pending_section = SECTIONS[2]
-        st.session_state.pending_gallery_mode = "Curated gallery"
-        if target in LABELS:
-            st.session_state.pending_gallery_class = target
-        st.rerun()
-    elif action == "generate":
-        st.session_state.pending_section = SECTIONS[2]
-        st.session_state.pending_gallery_mode = "Live cVAE Studio"
-        if target in LABELS:
-            st.session_state.pending_live_class = target
-        st.rerun()
-    elif action == "detect":
-        st.session_state.pending_section = SECTIONS[1]
-        st.rerun()
-    elif action == "experiment":
-        st.session_state.pending_section = SECTIONS[3]
-        st.rerun()
-    return False
+def _prediction_cards(models: ModelPair, analysis: Analysis, ood_enabled: bool) -> None:
+    predictions = analysis.predictions
+    ood = analysis.ood
+    if ood_enabled and not ood.known:
+        st.html(f'<div class="shape-status unknown">⚠ {escape(ood.headline)}</div>')
+        items = "".join(f"<li>{escape(reason)}</li>" for reason in ood.reasons)
+        st.html(f'<ul class="ood-reasons">{items}</ul>')
+        with st.expander("Inspect raw 4-class CNN probabilities, cVAE reconstruction & OOD diagnostics", expanded=False):
+            _render_raw_scores(models, analysis)
+        return
+
+    disagree = predictions["real_only"].label != predictions["augmented"].label
+    state = "Predicted labels differ" if disagree else "Both models predict the same shape"
+    if ood_enabled:
+        state += " · Passed Unknown-Shape Guard"
+    st.html(f'<div class="shape-status{" disagree" if disagree else ""}">{escape(state)}</div>')
+    _render_raw_scores(models, analysis)
 
 
-def _play(models: ModelPair, gemini_key: str, ood_enabled: bool, show_cam: bool) -> None:
+def _play(models: ModelPair, ood_enabled: bool, show_cam: bool) -> None:
     left, right = st.columns([0.95, 1.05], gap="medium")
     with left:
         with st.container(border=True):
             st.subheader("Input")
             image, mode = _image_input()
             click = st.button("Analyze shape", type="primary", width="stretch")
-            command = _listen(gemini_key)
-    voice_analyze = _route_voice_command(command)
-    analyze = click or voice_analyze or (mode == "Webcam" and image is not None)
+
+    voice_analyze = bool(st.session_state.pop("pending_voice_analyze", False))
     with right:
         with st.container(border=True):
             st.subheader("Model comparison")
             digest = hashlib.sha256(image).hexdigest() if image else None
             previous = st.session_state.get("analysis")
             result = previous if previous is not None and previous.digest == digest else None
-            if analyze or (mode == "Example" and image and result is None):
+            should_run = click or voice_analyze or (mode in ("Example", "Webcam") and image is not None and result is None)
+            if should_run:
                 try:
                     if image is None:
                         raise ImageInputError("Upload a photo, capture via webcam, or draw a shape first.")
-                    crop = prepare_shape(image)
-                    preds = models.predict(crop)
-                    ood = models.assess_ood(crop, preds)
-                    result = Analysis(digest, crop, preds, ood)
-                    st.session_state.analysis = result
+                    if result is None:
+                        crop = prepare_shape(image)
+                        preds = models.predict(crop)
+                        ood = models.assess_ood(crop, preds)
+                        result = Analysis(digest, crop, preds, ood)
+                        st.session_state.analysis = result
+                    if voice_analyze and "voice_feedback" in st.session_state:
+                        fb = st.session_state.voice_feedback
+                        if ood_enabled and not result.ood.known:
+                            fb["action_text"] = f"Analyzed drawing → Unknown shape ({result.ood.reasons[0]})"
+                        else:
+                            p1, p2 = result.predictions["real_only"], result.predictions["augmented"]
+                            fb["action_text"] = (
+                                f"Analyzed drawing → Real only: {LABEL_NAMES[p1.label]} ({p1.confidence:.0%}), "
+                                f"With cVAE: {LABEL_NAMES[p2.label]} ({p2.confidence:.0%})"
+                            )
                 except ImageInputError as error:
                     st.warning(str(error))
             if result is None:
                 st.html('<div class="result-empty">Analyze a shape to see both predictions, OOD check, and Grad-CAM heatmaps.</div>')
                 return
-            _prediction_cards(result, ood_enabled)
+            _prediction_cards(models, result, ood_enabled)
             cols = st.columns(4 if show_cam else 2)
             cols[0].image(result.image.original, caption="Original input", width="stretch")
             cols[1].image(result.image.display_crop(), caption="32 × 32 model crop", width="stretch")
@@ -377,7 +501,7 @@ def _multi_shape_detector(models: ModelPair) -> None:
     st.subheader("Multi-Shape Object Detector (YOLO11n · +5 Bonus)")
     st.caption(
         "Detects, locates, and counts multiple hand-drawn shapes in a single photograph, webcam snapshot, "
-        "or wide canvas drawing using an exported ONNX YOLO11n model (COCO-pretrained Ultralytics backbone, "
+        "or wide canvas drawing using exported ONNX YOLO11n (COCO-pretrained Ultralytics backbone, "
         "fine-tuned on sheet-grouped A4 sheets + train-only free-form pages)."
     )
     yolo_info = models.metadata.get("extras", {}).get("yolo")
@@ -390,6 +514,7 @@ def _multi_shape_detector(models: ModelPair) -> None:
         st.error("Could not load yolo_shapes.onnx.")
         return
 
+    voice_detect = bool(st.session_state.pop("pending_voice_detect", False))
     left, right = st.columns([0.95, 1.05], gap="medium")
     with left:
         with st.container(border=True):
@@ -399,13 +524,13 @@ def _multi_shape_detector(models: ModelPair) -> None:
                 horizontal=True,
                 key="yolo_mode",
             )
-            conf = st.slider("Detection confidence threshold", 0.15, 0.85, 0.35, 0.05)
+            conf = st.slider("Detection confidence threshold", 0.15, 0.85, 0.35, 0.05, key="yolo_conf")
             raw_bytes: bytes | None = None
             if mode == "Example page":
                 ex = ASSETS / "examples" / "multi_shape_example.jpg"
                 if ex.is_file():
                     raw_bytes = ex.read_bytes()
-                    st.image(str(ex), caption="Held-out free-form multi-shape example", width="stretch")
+                    st.image(str(ex), caption="Multi-shape test example", width="stretch")
                 else:
                     st.info("No multi-shape example file found; upload a photo or draw multiple shapes.")
             elif mode == "Draw multiple shapes":
@@ -424,12 +549,21 @@ def _multi_shape_detector(models: ModelPair) -> None:
                 raw_bytes = snap.getvalue() if snap is not None else None
             run_det = st.button("Detect all shapes", type="primary", width="stretch")
 
+    digest = hashlib.sha256(raw_bytes).hexdigest() if raw_bytes else None
+    if run_det or voice_detect or (mode in ("Example page", "Webcam") and raw_bytes is not None):
+        st.session_state.yolo_active_digest = digest
+    # Live-update boxes whenever the confidence slider moves for the active image!
+    should_show = raw_bytes is not None and (
+        run_det or voice_detect or mode in ("Example page", "Webcam")
+        or st.session_state.get("yolo_active_digest") == digest
+    )
+
     with right:
         with st.container(border=True):
             st.subheader("Detections & shape tally")
-            if raw_bytes is None:
-                st.html('<div class="result-empty">Choose an example, draw multiple shapes, or upload a photo to run YOLO11n.</div>')
-            elif run_det or mode in ("Example page", "Webcam"):
+            if raw_bytes is None or not should_show:
+                st.html('<div class="result-empty">Choose an example, draw multiple shapes, or upload a photo, then click Detect all shapes.</div>')
+            else:
                 try:
                     pil_img = read_image(raw_bytes)
                     dets = detector.detect(pil_img, conf=conf)
@@ -474,24 +608,40 @@ def _gallery(models: ModelPair) -> None:
     if sub == "Live cVAE Studio" and models.live_cvae is not None:
         if "pending_live_class" in st.session_state:
             st.session_state["live_class"] = st.session_state.pop("pending_live_class")
+        # Initialize slider state and handle resample / reset BEFORE instantiating widgets
+        for k in range(4):
+            st.session_state.setdefault(f"pca_{k}", 0.0)
+        st.session_state.setdefault("live_noise", 0.0)
+        if st.session_state.pop("pending_live_resample", False):
+            rng = np.random.default_rng(st.session_state.get("live_seed", 0) + 1)
+            st.session_state["live_seed"] = st.session_state.get("live_seed", 0) + 1
+            for k in range(4):
+                st.session_state[f"pca_{k}"] = float(np.round(rng.uniform(-1.9, 1.9), 1))
+        if st.session_state.pop("pending_live_reset", False):
+            st.session_state["live_seed"] = 0
+            st.session_state["live_noise"] = 0.0
+            for k in range(4):
+                st.session_state[f"pca_{k}"] = 0.0
+
         left, right = st.columns([1.0, 1.0], gap="medium")
         with left:
             with st.container(border=True):
                 label = st.radio("Target shape class", LABELS, format_func=LABEL_NAMES.get, horizontal=True, key="live_class")
-                st.caption("Adjust the top 4 PCA latent style directions learned from the real training set, or sample random variations.")
-                s0 = st.slider("Style axis 1 (primary variation)", -2.5, 2.5, 0.0, 0.1, key="pca_0")
-                s1 = st.slider("Style axis 2 (slant / aspect)", -2.5, 2.5, 0.0, 0.1, key="pca_1")
-                s2 = st.slider("Style axis 3 (stroke / fullness)", -2.5, 2.5, 0.0, 0.1, key="pca_2")
-                s3 = st.slider("Style axis 4 (fine detail)", -2.5, 2.5, 0.0, 0.1, key="pca_3")
-                c_a, c_b = st.columns(2)
-                noise = c_a.slider("Randomness", 0.0, 1.2, 0.0, 0.1, key="live_noise")
-                if c_b.button("Resample random seed", width="stretch"):
-                    st.session_state["live_seed"] = st.session_state.get("live_seed", 0) + 1
-                    if noise == 0.0:
-                        st.session_state["live_seed_noise"] = 0.65
+                st.caption("Adjust the top 4 PCA latent style directions learned from real training drawings, or click Resample.")
+                s0 = st.slider("Style axis 1 (primary variation)", min_value=-2.5, max_value=2.5, step=0.1, key="pca_0")
+                s1 = st.slider("Style axis 2 (slant / aspect)", min_value=-2.5, max_value=2.5, step=0.1, key="pca_1")
+                s2 = st.slider("Style axis 3 (stroke / fullness)", min_value=-2.5, max_value=2.5, step=0.1, key="pca_2")
+                s3 = st.slider("Style axis 4 (fine detail)", min_value=-2.5, max_value=2.5, step=0.1, key="pca_3")
+                noise = st.slider("Extra latent randomness", min_value=0.0, max_value=1.2, step=0.1, key="live_noise")
+                b1, b2 = st.columns(2)
+                if b1.button("Resample style", width="stretch"):
+                    st.session_state.pending_live_resample = True
+                    st.rerun()
+                if b2.button("Reset to mean", width="stretch"):
+                    st.session_state.pending_live_reset = True
+                    st.rerun()
         seed = st.session_state.get("live_seed", 0)
-        eff_noise = max(noise, st.session_state.get("live_seed_noise", 0.0)) if seed > 0 and noise == 0.0 else noise
-        display, crop = models.live_cvae.sample(label, [s0, s1, s2, s3], seed=seed, noise=eff_noise)
+        display, crop = models.live_cvae.sample(label, [s0, s1, s2, s3], seed=seed, noise=noise)
         live_shape = PreparedShape(display.convert("RGB"), crop, None)
         preds = models.predict(live_shape)
         with right:
@@ -559,7 +709,6 @@ def _experiment(models: ModelPair) -> None:
     st.caption(f"Demo seed {seed}: default 1× cVAE corrected {paired['fixed']} predictions and introduced {paired['regressed']} errors (narrow oval circles misclassified as triangles).")
     st.image(str(BUNDLE / "confusion_matrices.png"), caption="Confusion matrices on the 48 held-out real crops")
 
-    # Option 4 Ablation Study
     ablation_path = BUNDLE / "ablation_summary.json"
     if ablation_path.is_file():
         st.divider()
@@ -593,7 +742,6 @@ def _experiment(models: ModelPair) -> None:
             })
         st.dataframe(rows, hide_index=True)
 
-    # OOD Benchmark
     ood_path = BUNDLE / "ood_benchmark.json"
     if ood_path.is_file():
         st.divider()
@@ -627,6 +775,7 @@ def main() -> None:
     except (FileNotFoundError, ValueError, KeyError) as err:
         st.error(f"The model bundle could not be loaded ({err}). Export the classifiers and try again.")
         return
+    _voice_bar(gemini_key)
     if "pending_section" in st.session_state:
         st.session_state["section"] = st.session_state.pop("pending_section")
     section = st.radio("Project section", SECTIONS, key="section", horizontal=True, label_visibility="collapsed")
@@ -637,7 +786,7 @@ def main() -> None:
     elif section == SECTIONS[3]:
         _experiment(models)
     else:
-        _play(models, gemini_key, ood_enabled, show_cam)
+        _play(models, ood_enabled, show_cam)
 
 
 if __name__ == "__main__":
