@@ -21,7 +21,7 @@ import torch
 
 from shape_lab import IMAGE_SIZE, LABELS, LABEL_NAMES
 from shape_lab.dataset import file_digest, read_csv, read_json, validate_prepared, write_csv, write_json
-from shape_lab.models import ShapeCNN
+from shape_lab.models import CVAEDecoderExport, CVAEReconExport, ShapeCNN, ShapeCNNExport, ShapeCVAE
 from shape_lab.preprocess import PREPROCESS_VERSION
 from shape_lab.train import ARMS, load_images, read_checkpoint
 
@@ -213,39 +213,180 @@ def evaluate(data: Path, run: Path, info: dict, spec: dict, manifest: list[dict]
     print(target / "metrics.json")
 
 
-def export(data: Path, run: Path, output: Path, info: dict, spec: dict, manifest: list[dict], weights: dict) -> None:
+def _recon_error(images: np.ndarray, recons: np.ndarray) -> np.ndarray:
+    """Ink-weighted MSE between normalized 32x32 crops and cVAE reconstructions."""
+    weight = 1.0 + 2.0 * (images > 0.2)
+    return ((images - recons) ** 2 * weight).mean(axis=(1, 2, 3))
+
+
+def _cosine_distance(features: np.ndarray, centroid: np.ndarray) -> np.ndarray:
+    norms = np.maximum(np.linalg.norm(features, axis=1, keepdims=True), 1e-8)
+    unit = features / norms
+    c_unit = centroid / max(float(np.linalg.norm(centroid)), 1e-8)
+    return 1.0 - (unit @ c_unit)
+
+
+def export(
+    data: Path,
+    run: Path,
+    output: Path,
+    info: dict,
+    spec: dict,
+    manifest: list[dict],
+    weights: dict,
+    *,
+    ablation_dir: Path | None = None,
+    yolo_dir: Path | None = None,
+) -> None:
     if output.exists():
         raise ValueError("Choose an empty output path for the new model bundle.")
     checkpoint = read_json(run / "results" / "metrics.json")
     if checkpoint["weights"] != weights:
         raise ValueError("The frozen weights differ from the completed evaluation.")
-    validation_rows = [next(row for row in manifest if row["split"] == "val" and row["label"] == label)
-                       for label in LABELS]
-    validation, _ = load_images(data, validation_rows)
+    train_rows = [row for row in manifest if row["split"] == "train"]
+    val_rows = [row for row in manifest if row["split"] == "val"]
+    train_images, train_labels = load_images(data, train_rows)
+    val_images, val_labels = load_images(data, val_rows)
+    sample_val_rows = [next(row for row in val_rows if row["label"] == label) for label in LABELS]
+    validation, _ = load_images(data, sample_val_rows)
+
     output.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=".bundle-", dir=output.parent))
     seed = spec["seeds"][0]
     try:
         artifacts = {}
+        cam_weights: dict[str, np.ndarray] = {}
+        cnn_sessions: dict[str, ort.InferenceSession] = {}
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 1
+        options.inter_op_num_threads = 1
+
         for arm in ARMS:
             model = restore_model(run, arm, seed, info)
+            wrapper = ShapeCNNExport(model).eval()
             path = staging / f"{arm}.onnx"
             torch.onnx.export(
-                model, torch.zeros((1, 1, IMAGE_SIZE, IMAGE_SIZE)), str(path), dynamo=False,
-                input_names=["image"], output_names=["logits"], opset_version=17,
+                wrapper, torch.zeros((1, 1, IMAGE_SIZE, IMAGE_SIZE)), str(path), dynamo=False,
+                input_names=["image"], output_names=["logits", "features", "conv_map"], opset_version=17,
             )
             onnx.checker.check_model(str(path))
-            options = ort.SessionOptions()
-            options.intra_op_num_threads = 1
-            options.inter_op_num_threads = 1
             session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"], sess_options=options)
             for image in validation.split(1):
                 with torch.inference_mode():
-                    expected = model(image).numpy()
-                actual = session.run(["logits"], {"image": image.numpy()})[0]
-                np.testing.assert_allclose(actual, expected, rtol=1e-4, atol=1e-4)
-                np.testing.assert_array_equal(actual.argmax(1), expected.argmax(1))
+                    exp_logits, exp_feat, exp_cam = wrapper(image)
+                act_logits, act_feat, act_cam = session.run(["logits", "features", "conv_map"], {"image": image.numpy()})
+                np.testing.assert_allclose(act_logits, exp_logits.numpy(), rtol=1e-4, atol=1e-4)
+                np.testing.assert_allclose(act_feat, exp_feat.numpy(), rtol=1e-4, atol=1e-4)
+                np.testing.assert_allclose(act_cam, exp_cam.numpy(), rtol=1e-4, atol=1e-4)
+                np.testing.assert_array_equal(act_logits.argmax(1), exp_logits.numpy().argmax(1))
             artifacts[arm] = {"file": path.name, "sha256": file_digest(path)}
+            cnn_sessions[arm] = session
+            cam_weights[f"{arm}_w1"] = model.classifier[1].weight.detach().cpu().numpy().astype(np.float32)
+            cam_weights[f"{arm}_w2"] = model.classifier[4].weight.detach().cpu().numpy().astype(np.float32)
+
+        cam_path = staging / "cam_weights.npz"
+        np.savez_compressed(cam_path, **cam_weights)
+
+        # Export cVAE decoder (live studio & class morphing) + deterministic reconstructor (OOD)
+        cvae = ShapeCVAE().eval()
+        cvae.load_state_dict(read_checkpoint(run / "generator" / "cvae.pt")["model"])
+        dec_wrapper = CVAEDecoderExport(cvae).eval()
+        dec_path = staging / "cvae_decoder.onnx"
+        dummy_z = torch.zeros((1, ShapeCVAE.latent_size), dtype=torch.float32)
+        dummy_c = torch.tensor([[1.0, 0.0, 0.0, 0.0]], dtype=torch.float32)
+        torch.onnx.export(
+            dec_wrapper, (dummy_z, dummy_c), str(dec_path), dynamo=False,
+            input_names=["latent", "condition"], output_names=["pixels"], opset_version=17,
+        )
+        onnx.checker.check_model(str(dec_path))
+        dec_sess = ort.InferenceSession(str(dec_path), providers=["CPUExecutionProvider"], sess_options=options)
+        with torch.inference_mode():
+            exp_dec = dec_wrapper(dummy_z, dummy_c).numpy()
+        act_dec = dec_sess.run(["pixels"], {"latent": dummy_z.numpy(), "condition": dummy_c.numpy()})[0]
+        np.testing.assert_allclose(act_dec, exp_dec, rtol=1e-4, atol=1e-4)
+
+        recon_wrapper = CVAEReconExport(cvae).eval()
+        recon_path = staging / "cvae_recon.onnx"
+        torch.onnx.export(
+            recon_wrapper, (torch.zeros((1, 1, IMAGE_SIZE, IMAGE_SIZE)), dummy_c), str(recon_path), dynamo=False,
+            input_names=["image", "condition"], output_names=["reconstruction", "latent_mean"], opset_version=17,
+        )
+        onnx.checker.check_model(str(recon_path))
+        recon_sess = ort.InferenceSession(str(recon_path), providers=["CPUExecutionProvider"], sess_options=options)
+        with torch.inference_mode():
+            exp_r, exp_mu = recon_wrapper(validation[:1], dummy_c)
+        act_r, act_mu = recon_sess.run(
+            ["reconstruction", "latent_mean"], {"image": validation[:1].numpy(), "condition": dummy_c.numpy()},
+        )
+        np.testing.assert_allclose(act_r, exp_r.numpy(), rtol=1e-4, atol=1e-4)
+        np.testing.assert_allclose(act_mu, exp_mu.numpy(), rtol=1e-4, atol=1e-4)
+
+        # Calibrate OOD thresholds strictly on train (centroids) + val (thresholds), never touching test!
+        real_sess = cnn_sessions["real_only"]
+        train_feats = np.vstack([real_sess.run(["features"], {"image": img.numpy()})[0] for img in train_images.split(1)])
+        val_feats = np.vstack([real_sess.run(["features"], {"image": img.numpy()})[0] for img in val_images.split(1)])
+        train_y = train_labels.numpy()
+        val_y = val_labels.numpy()
+
+        # Encode train/val through cVAE for PCA sliders and reconstruction calibration
+        train_latents = []
+        for img, cls_idx in zip(train_images.split(1), train_y):
+            cond = np.zeros((1, len(LABELS)), dtype=np.float32)
+            cond[0, int(cls_idx)] = 1.0
+            _, mu = recon_sess.run(["reconstruction", "latent_mean"], {"image": img.numpy(), "condition": cond})
+            train_latents.append(mu[0])
+        train_latents = np.stack(train_latents)
+
+        val_recons = []
+        for img, cls_idx in zip(val_images.split(1), val_y):
+            cond = np.zeros((1, len(LABELS)), dtype=np.float32)
+            cond[0, int(cls_idx)] = 1.0
+            rec, _ = recon_sess.run(["reconstruction", "latent_mean"], {"image": img.numpy(), "condition": cond})
+            val_recons.append(rec[0])
+        val_recons = np.stack(val_recons)
+        val_recon_errs = _recon_error(val_images.numpy(), val_recons)
+
+        ood_classes = {}
+        pca_classes = {}
+        for cls_idx, label in enumerate(LABELS):
+            # Feature centroid (L2-normalized) from train split
+            f_tr = train_feats[train_y == cls_idx]
+            f_tr_unit = f_tr / np.maximum(np.linalg.norm(f_tr, axis=1, keepdims=True), 1e-8)
+            centroid = f_tr_unit.mean(axis=0)
+            centroid /= max(float(np.linalg.norm(centroid)), 1e-8)
+            f_val = val_feats[val_y == cls_idx]
+            val_dists = _cosine_distance(f_val, centroid)
+            r_val = val_recon_errs[val_y == cls_idx]
+            ood_classes[label] = {
+                "centroid": centroid.tolist(),
+                "feature_distance": float(val_dists.max() * 1.30 + 0.06),
+                "reconstruction": float(r_val.max() * 1.25 + 0.018),
+                "val_feature_distance_max": float(val_dists.max()),
+                "val_reconstruction_max": float(r_val.max()),
+            }
+            # Top 4 PCA directions for live cVAE latent sliders
+            z_cls = train_latents[train_y == cls_idx]
+            z_mean = z_cls.mean(axis=0)
+            centered = z_cls - z_mean
+            _, svals, vt = np.linalg.svd(centered, full_matrices=False)
+            stds = svals[:4] / max(np.sqrt(max(len(z_cls) - 1, 1)), 1.0)
+            pca_classes[label] = {
+                "mean": z_mean.tolist(),
+                "components": vt[:4].tolist(),
+                "stds": stds.tolist(),
+            }
+
+        write_json(staging / "ood_calibration.json", {
+            "confidence": 0.65,
+            "classes": ood_classes,
+            "calibrated_on": "train centroids + val thresholds (test split untouched)",
+        })
+        write_json(staging / "cvae_pca.json", {
+            "latent_size": ShapeCVAE.latent_size,
+            "labels": list(LABELS),
+            "classes": pca_classes,
+        })
+
         accepted = read_csv(run / "accepted.csv")
         gallery = {}
         for label in LABELS:
@@ -264,9 +405,34 @@ def export(data: Path, run: Path, output: Path, info: dict, spec: dict, manifest
                 gallery[label].append(relative)
         for name in ("metrics.json", "confusion_matrices.png", "classifier_curves.png", "cvae_curves.png"):
             shutil.copyfile(run / "results" / name, staging / name)
+
+        extras = {
+            "cam_weights": {"file": cam_path.name, "sha256": file_digest(cam_path)},
+            "cvae_decoder": {"file": dec_path.name, "sha256": file_digest(dec_path)},
+            "cvae_recon": {"file": recon_path.name, "sha256": file_digest(recon_path)},
+            "ood_calibration": "ood_calibration.json",
+            "cvae_pca": "cvae_pca.json",
+        }
+        if ablation_dir is not None and (ablation_dir / "ablation_summary.json").is_file():
+            for fname in ("ablation_summary.json", "ablation_comparison.png", "ablation_samples.png"):
+                src = ablation_dir / fname
+                if src.is_file():
+                    shutil.copyfile(src, staging / fname)
+            extras["ablation"] = "ablation_summary.json"
+        if yolo_dir is not None and (yolo_dir / "yolo_shapes.onnx").is_file():
+            for fname in ("yolo_shapes.onnx", "yolo_metrics.json", "yolo_detections.png"):
+                src = yolo_dir / fname
+                if src.is_file():
+                    shutil.copyfile(src, staging / fname)
+            extras["yolo"] = {
+                "file": "yolo_shapes.onnx",
+                "sha256": file_digest(staging / "yolo_shapes.onnx"),
+                "metrics": "yolo_metrics.json",
+            }
+
         write_json(staging / "bundle.json", {
             "kind": info["kind"], "preprocess_version": PREPROCESS_VERSION, "labels": LABELS,
-            "models": artifacts, "gallery": gallery, "seed": seed,
+            "models": artifacts, "extras": extras, "gallery": gallery, "seed": seed,
         })
         staging.rename(output)
     finally:
@@ -281,6 +447,8 @@ def main() -> None:
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--run", type=Path, required=True)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--ablation", type=Path)
+    parser.add_argument("--yolo", type=Path)
     args = parser.parse_args()
     try:
         info, rows = validate_prepared(args.data)
@@ -294,7 +462,8 @@ def main() -> None:
         elif args.output is None:
             parser.error("--output is required for export")
         else:
-            export(args.data, args.run, args.output, info, config, rows, weights)
+            export(args.data, args.run, args.output, info, config, rows, weights,
+                   ablation_dir=args.ablation, yolo_dir=args.yolo)
     except (OSError, ValueError, AssertionError, RuntimeError, json.JSONDecodeError) as error:
         parser.exit(2, f"{error}\n")
 

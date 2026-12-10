@@ -10,11 +10,33 @@
   "models": {
     "real_only": {
       "file": "real_only.onnx",
-      "sha256": "347660e046075f7ecbfa0cdaba0d8142627dbc50cca425248f5f9e5deb957c24"
+      "sha256": "cd610f24f0b37132d3b935064aa9eaf1830dc2ab85a723bc8801bcbf0084b78e"
     },
     "augmented": {
       "file": "augmented.onnx",
-      "sha256": "cb7e1c3390148d2f1ddeded8599d3e239b6c7308bd6d9cb6dd99ae88208dff72"
+      "sha256": "52ee59441e0e203d70e7aab51dfb59592d099b257f203af94fa525dc3a335fe0"
+    }
+  },
+  "extras": {
+    "cam_weights": {
+      "file": "cam_weights.npz",
+      "sha256": "2cb9aebe581e2b3e8cdc0d0ba14497a63d78cc08a5d610ef194b843b299b0d0d"
+    },
+    "cvae_decoder": {
+      "file": "cvae_decoder.onnx",
+      "sha256": "6164a9635bd556487f3db2ed6ca21aac329b17ec5a2632daf526c2f5a4f817b6"
+    },
+    "cvae_recon": {
+      "file": "cvae_recon.onnx",
+      "sha256": "cdb7b019bd328c6c853488637571bf7ada4755ab17de6b282d756c25db4cf400"
+    },
+    "ood_calibration": "ood_calibration.json",
+    "cvae_pca": "cvae_pca.json",
+    "ablation": "ablation_summary.json",
+    "yolo": {
+      "file": "yolo_shapes.onnx",
+      "sha256": "d5bcd89e04fdf226aae04f24c4a89ac1d80a6542c3bc29c603bee5fb37a2222e",
+      "metrics": "yolo_metrics.json"
     }
   },
   "gallery": {

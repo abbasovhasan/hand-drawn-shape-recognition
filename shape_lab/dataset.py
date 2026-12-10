@@ -27,6 +27,7 @@ def write_json(path: Path, value: dict) -> None:
         json.dump(value, stream, indent=2)
         stream.write("\n")
         temporary = Path(stream.name)
+    os.chmod(temporary, 0o644)
     os.replace(temporary, path)
 
 
@@ -43,6 +44,7 @@ def write_csv(path: Path, fields: tuple, rows: list[dict]) -> None:
         writer.writeheader()
         writer.writerows(rows)
         temporary = Path(stream.name)
+    os.chmod(temporary, 0o644)
     os.replace(temporary, path)
 
 

@@ -30,6 +30,9 @@ class ImageInputError(ValueError):
 class PreparedShape:
     original: Image.Image
     crop: np.ndarray
+    # Tight full-resolution ink map (before the 32 x 32 resize). The unknown-shape
+    # guard measures corners, angles, and closure here, where they are still crisp.
+    ink: np.ndarray | None = None
 
     @property
     def tensor(self) -> np.ndarray:
@@ -143,4 +146,4 @@ def prepare_shape(source: bytes | Path | Image.Image) -> PreparedShape:
     crop = np.zeros((IMAGE_SIZE, IMAGE_SIZE), dtype=np.uint8)
     left, top = (IMAGE_SIZE - out_w) // 2, (IMAGE_SIZE - out_h) // 2
     crop[top:top + out_h, left:left + out_w] = resized
-    return PreparedShape(original, crop)
+    return PreparedShape(original, crop, drawing.copy())

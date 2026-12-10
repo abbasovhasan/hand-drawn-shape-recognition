@@ -1,0 +1,148 @@
+{
+  "backbone": "yolo11n.pt",
+  "backbone_source": "Ultralytics YOLO11n pretrained on COCO (open-source AGPL/Apache weights)",
+  "imgsz": 640,
+  "epochs": 65,
+  "labels": [
+    "circle",
+    "square",
+    "triangle",
+    "plus"
+  ],
+  "onnx_file": "yolo_shapes.onnx",
+  "onnx_sha256": "d5bcd89e04fdf226aae04f24c4a89ac1d80a6542c3bc29c603bee5fb37a2222e",
+  "dataset": {
+    "labels": [
+      "circle",
+      "square",
+      "triangle",
+      "plus"
+    ],
+    "real_sheets": {
+      "train": [
+        "IMG_8887",
+        "IMG_8888",
+        "IMG_8889",
+        "IMG_8890",
+        "IMG_8893",
+        "IMG_8895",
+        "IMG_8896",
+        "IMG_8897",
+        "IMG_8898",
+        "IMG_8902",
+        "IMG_8904",
+        "IMG_8906",
+        "IMG_8907",
+        "IMG_8908",
+        "IMG_8910",
+        "IMG_8913",
+        "IMG_8915",
+        "IMG_8916",
+        "IMG_8917",
+        "IMG_8918",
+        "IMG_8919",
+        "IMG_8921",
+        "IMG_8922",
+        "IMG_8923",
+        "IMG_8924",
+        "IMG_8925",
+        "IMG_8926",
+        "IMG_8928",
+        "IMG_8931",
+        "IMG_8932",
+        "IMG_8935",
+        "IMG_8936",
+        "IMG_8937",
+        "IMG_8938",
+        "IMG_8939",
+        "IMG_8940",
+        "IMG_8941",
+        "IMG_8945",
+        "IMG_8947"
+      ],
+      "val": [
+        "IMG_8891",
+        "IMG_8900",
+        "IMG_8927",
+        "IMG_8944"
+      ],
+      "test": [
+        "IMG_8894",
+        "IMG_8912",
+        "IMG_8934",
+        "IMG_8948"
+      ]
+    },
+    "counts": {
+      "freeform_test_freeform_images": 40,
+      "freeform_train_images": 260,
+      "freeform_val_images": 30,
+      "real_test_boxes": 80,
+      "real_test_circle": 20,
+      "real_test_images": 4,
+      "real_test_plus": 20,
+      "real_test_square": 20,
+      "real_test_triangle": 20,
+      "real_train_boxes": 744,
+      "real_train_circle": 189,
+      "real_train_images": 39,
+      "real_train_plus": 187,
+      "real_train_square": 182,
+      "real_train_triangle": 186,
+      "real_val_boxes": 77,
+      "real_val_circle": 18,
+      "real_val_images": 4,
+      "real_val_plus": 20,
+      "real_val_square": 20,
+      "real_val_triangle": 19
+    }
+  },
+  "real_test_sheets": {
+    "map50": 1.0,
+    "map50_95": 0.9758815503803128,
+    "precision": 0.9937675495990687,
+    "recall": 1.0,
+    "per_class": {
+      "circle": {
+        "ap50": 1.0,
+        "ap50_95": 1.0
+      },
+      "square": {
+        "ap50": 1.0,
+        "ap50_95": 0.9691526295486691
+      },
+      "triangle": {
+        "ap50": 1.0,
+        "ap50_95": 0.9723762376237624
+      },
+      "plus": {
+        "ap50": 1.0,
+        "ap50_95": 0.9619973343488194
+      }
+    }
+  },
+  "freeform_test_pages": {
+    "map50": 1.0,
+    "map50_95": 0.9905772084583002,
+    "precision": 0.998904045661144,
+    "recall": 1.0,
+    "per_class": {
+      "circle": {
+        "ap50": 1.0,
+        "ap50_95": 0.9966255809254395
+      },
+      "square": {
+        "ap50": 1.0,
+        "ap50_95": 0.977385113630918
+      },
+      "triangle": {
+        "ap50": 1.0,
+        "ap50_95": 0.9882981392768434
+      },
+      "plus": {
+        "ap50": 1.0,
+        "ap50_95": 1.0
+      }
+    }
+  }
+}

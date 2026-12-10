@@ -43,6 +43,10 @@ h1, h2, h3 {letter-spacing: -0.035em;}
 .model-confidence {font-size: .9rem; color: #435577;}
 .shape-status {padding: .65rem .85rem; border-radius: .64rem; font-size: .9rem; color: #20594f; background: #eaf7f2; margin-bottom: .65rem;}
 .shape-status.disagree {color: #723e12; background: #fff0dc;}
+.shape-status.unknown {color: #8a231b; background: #fdecea; border: 1px solid #f4c2bc; font-weight: 600;}
+.ood-reasons {margin: .2rem 0 .7rem; padding: .55rem .85rem .55rem 1.65rem; background: #fff7f6; border-radius: .55rem; color: #5c1c17; font-size: .88rem;}
+.badge-row {display: flex; flex-wrap: wrap; gap: .45rem; margin: .55rem 0 .85rem;}
+.count-badge {padding: .35rem .7rem; border-radius: 999px; font-size: .86rem; font-weight: 650; background: #edf2fa; color: #172542; border: 1px solid #d1def2;}
 .class-scores {width: 100%; border-collapse: collapse; font-size: .94rem; color: #21334f;}
 .class-scores caption {text-align: left; font-weight: 650; padding-bottom: .5rem;}
 .class-scores th, .class-scores td {padding: .44rem .2rem; border-bottom: 1px solid #e3eaf6; text-align: right;}

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Compare two hand-drawn shape classifiers with the same image.">
+  <meta name="description" content="Compare Real-only vs. cVAE-augmented CNNs, guard against unknown shapes, generate live cVAE drawings, and detect multiple shapes with YOLO11n.">
   <title>Shape Lab — Hand-drawn shape recognition</title>
   <link rel="stylesheet" href="styles.css">
   <script type="module" src="app.js"></script>
@@ -12,48 +12,67 @@
   <main>
     <header class="hero">
       <div>
-        <div class="brand">Shape Lab</div>
+        <div class="brand">Shape Lab · Hasan Abbasov</div>
         <h1>Hand-drawn shape<br>recognition</h1>
-        <p>Compare two CNNs on the same circle, square, triangle, or plus.</p>
+        <p>Compare Real-only vs. cVAE-augmented CNNs, reject unknown shapes (like trapezoids), generate live cVAE drawings, and detect multiple shapes with YOLO11n — all on-device in your browser.</p>
       </div>
       <div class="symbols" aria-hidden="true"><span>○</span><span>□</span><span>△</span><span>+</span></div>
     </header>
-    <p class="notice" id="package-status" role="status">Loading the project preview…</p>
+    <p class="notice" id="package-status" role="status">Loading models in browser…</p>
     <nav class="tabs" aria-label="Project sections">
       <button type="button" aria-pressed="true" data-view="demo">Try a shape</button>
-      <button type="button" aria-pressed="false" data-view="gallery">Generated gallery</button>
-      <button type="button" aria-pressed="false" data-view="experiment">Experiment</button>
+      <button type="button" aria-pressed="false" data-view="detector">Multi-shape YOLO</button>
+      <button type="button" aria-pressed="false" data-view="gallery">Generated &amp; Live cVAE</button>
+      <button type="button" aria-pressed="false" data-view="experiment">Experiment &amp; Ablation</button>
     </nav>
+
     <section id="demo">
       <div class="comparison">
         <section class="panel" aria-labelledby="input-title">
           <h2 id="input-title">Input</h2>
           <div class="tabs small" aria-label="Choose an input">
             <button type="button" aria-pressed="true" data-mode="example">Example</button>
-            <button type="button" aria-pressed="false" data-mode="upload">Upload photo</button>
             <button type="button" aria-pressed="false" data-mode="draw">Draw a shape</button>
+            <button type="button" aria-pressed="false" data-mode="upload">Upload photo</button>
+            <button type="button" aria-pressed="false" data-mode="webcam">Webcam</button>
           </div>
           <div id="example-input">
             <label for="example-choice">Practice sketch</label>
             <select id="example-choice" class="class-choice"></select>
             <img class="original" id="example-image" alt="Selected practice sketch">
           </div>
-          <div id="upload-input" hidden>
-            <label for="photo">Shape photo</label>
-            <input id="photo" type="file" accept=".jpg,.jpeg,.png,.heic,.heif">
-            <p class="hint">Frame one complete shape. Photos are processed in this browser.</p>
-            <img class="original" id="photo-image" alt="Your uploaded photograph" hidden>
-          </div>
           <div id="draw-input" hidden>
-            <p class="hint">Use a mouse or finger to draw one complete shape.</p>
+            <p class="hint">Draw one circle, square, triangle, or plus — or try a trapezoid / star to test the Unknown-Shape Guard.</p>
             <canvas id="pad" width="360" height="360" aria-label="Drawing area"></canvas>
             <button id="clear" class="secondary" type="button">Clear drawing</button>
           </div>
+          <div id="upload-input" hidden>
+            <label for="photo">Shape photo</label>
+            <input id="photo" type="file" accept=".jpg,.jpeg,.png,.heic,.heif">
+            <p class="hint">Frame one complete shape. Photos stay private and run locally in this browser.</p>
+            <img class="original" id="photo-image" alt="Your uploaded photograph" hidden>
+          </div>
+          <div id="webcam-input" hidden>
+            <p class="hint">Hold a hand-drawn shape on light paper up to your camera, then capture.</p>
+            <video id="cam-video" class="original" autoplay playsinline muted hidden></video>
+            <canvas id="cam-snap" width="360" height="360" class="original" hidden></canvas>
+            <div class="btn-row">
+              <button id="cam-start" class="secondary" type="button">Start camera</button>
+              <button id="cam-capture" class="secondary" type="button" disabled>Capture frame</button>
+            </div>
+          </div>
+          <label class="toggle-row"><input id="ood-toggle" type="checkbox" checked> Unknown-shape (OOD) guard (rejects trapezoids &amp; random drawings)</label>
           <button id="analyze" class="primary" type="button" disabled>Analyze shape</button>
+          <div class="voice-bar">
+            <button id="voice-btn" class="secondary" type="button">🎤 Voice command (Browser STT)</button>
+            <span id="voice-status" class="hint">Try “analyze drawing”, “show triangles”, or “detect shapes”.</span>
+          </div>
         </section>
+
         <section class="panel" aria-labelledby="comparison-title">
           <h2 id="comparison-title">Model comparison</h2>
-          <p id="prediction-status" class="result-status" role="status">Waiting for both models…</p>
+          <p id="prediction-status" class="result-status" role="status">Waiting for models…</p>
+          <ul id="ood-reasons" class="ood-reasons" hidden></ul>
           <div id="result" hidden>
             <div class="answer-grid">
               <div class="answer base"><span>Real only</span><strong id="base-label"></strong><span id="base-confidence"></span></div>
@@ -64,27 +83,93 @@
               <thead><tr><th scope="col">Shape</th><th scope="col">Real only</th><th scope="col">With cVAE</th></tr></thead>
               <tbody id="scores"></tbody>
             </table>
+            <p id="ood-diag" class="hint"></p>
             <figure class="crop"><canvas id="crop" width="32" height="32" aria-label="Model crop"></canvas><figcaption>32 × 32 model crop</figcaption></figure>
           </div>
         </section>
       </div>
     </section>
-    <section id="gallery" class="panel" hidden>
-      <h2>Generated symbols</h2>
-      <p>Choose a class to inspect samples from the conditional variational autoencoder.</p>
-      <label for="gallery-choice">Shape class</label>
-      <select id="gallery-choice" class="class-choice"></select>
-      <div class="gallery-grid" id="gallery-images"></div>
+
+    <section id="detector" class="panel" hidden>
+      <h2>Multi-Shape Object Detector (YOLO11n · +5 Bonus)</h2>
+      <p class="hint">Detect, locate, and count multiple hand-drawn shapes in one image using exported <code>yolo_shapes.onnx</code> in WebAssembly.</p>
+      <div class="comparison">
+        <div>
+          <div class="tabs small">
+            <button type="button" aria-pressed="true" data-ymode="example">Example page</button>
+            <button type="button" aria-pressed="false" data-ymode="draw">Draw multiple</button>
+            <button type="button" aria-pressed="false" data-ymode="upload">Upload photo</button>
+          </div>
+          <div id="yolo-example-box">
+            <img id="yolo-example-img" class="wide-preview" src="examples/multi_shape_example.jpg" alt="Held-out multi-shape page">
+          </div>
+          <div id="yolo-draw-box" hidden>
+            <p class="hint">Draw 2–6 shapes spaced apart on the wide canvas.</p>
+            <canvas id="yolo-pad" width="560" height="360"></canvas>
+            <button id="yolo-clear" class="secondary" type="button">Clear canvas</button>
+          </div>
+          <div id="yolo-upload-box" hidden>
+            <input id="yolo-file" type="file" accept=".jpg,.jpeg,.png">
+            <img id="yolo-upload-img" class="wide-preview" alt="Uploaded multi-shape image" hidden>
+          </div>
+          <label for="yolo-conf">Confidence threshold: <strong id="yolo-conf-val">0.35</strong></label>
+          <input id="yolo-conf" type="range" min="0.15" max="0.85" step="0.05" value="0.35">
+          <button id="yolo-run" class="primary" type="button">Detect all shapes (YOLO11n)</button>
+        </div>
+        <div>
+          <p id="yolo-status" class="result-status" role="status">Click “Detect all shapes” to load YOLO11n on demand (~10 MB).</p>
+          <div id="yolo-badges" class="badge-row"></div>
+          <canvas id="yolo-out" class="wide-preview" hidden></canvas>
+        </div>
+      </div>
     </section>
+
+    <section id="gallery" class="panel" hidden>
+      <h2>Generated symbols &amp; Live cVAE Studio</h2>
+      <div class="comparison">
+        <div>
+          <h3>Live ONNX cVAE Generator &amp; Class Morphing</h3>
+          <p class="hint">Generates fresh 32 × 32 symbols directly from <code>cvae_decoder.onnx</code> in your browser.</p>
+          <div class="btn-row">
+            <div><label for="live-a">Shape A</label><select id="live-a" class="class-choice"></select></div>
+            <div><label for="live-b">Morph toward B</label><select id="live-b" class="class-choice"></select></div>
+          </div>
+          <label for="morph-alpha">Morph α (0 = A, 1 = B): <strong id="morph-val">0.00</strong></label>
+          <input id="morph-alpha" type="range" min="0" max="1" step="0.05" value="0">
+          <label for="pca-0">Style axis 1: <strong id="pca-0-val">0.0</strong></label>
+          <input id="pca-0" type="range" min="-2.2" max="2.2" step="0.1" value="0">
+          <label for="pca-1">Style axis 2: <strong id="pca-1-val">0.0</strong></label>
+          <input id="pca-1" type="range" min="-2.2" max="2.2" step="0.1" value="0">
+          <button id="live-resample" class="secondary" type="button">Resample random latent</button>
+          <figure class="crop"><canvas id="live-canvas" width="32" height="32"></canvas><figcaption id="live-caption">Live cVAE sample</figcaption></figure>
+        </div>
+        <div>
+          <h3>Curated training gallery</h3>
+          <label for="gallery-choice">Shape class</label>
+          <select id="gallery-choice" class="class-choice"></select>
+          <div class="gallery-grid" id="gallery-images"></div>
+        </div>
+      </div>
+    </section>
+
     <section id="experiment" class="panel" hidden>
-      <h2>Does synthetic data help?</h2>
-      <p>Compare the classifiers on the same held-out split.</p>
+      <h2>Does synthetic cVAE data help? — Results &amp; Option 4 Ablation</h2>
       <p id="evaluation-scope" class="notice"></p>
       <div id="metric-cards" class="answer-grid"></div>
       <img class="chart" src="model_bundle/confusion_matrices.png" alt="Confusion matrices for the two classifiers">
+      <h3>Option 4 Scientific Ablation (Ratios &amp; cVAE Sharpness Tuning)</h3>
+      <p class="hint">Lowering KL weight (β = 0.0004) and adding Soft Dice stroke loss sharpened cVAE strokes and lifted 3-seed Macro F1 from 0.957 to 1.000.</p>
+      <img class="chart" src="model_bundle/ablation_comparison.png" alt="Synthetic ratio and cVAE loss ablation chart">
+      <h3>Hybrid Unknown-Shape (OOD) Guard Benchmark</h3>
+      <p id="ood-summary" class="hint"></p>
+      <img class="chart" src="model_bundle/ood_examples.png" alt="Unknown-shape guard accepting known shapes and rejecting trapezoids, stars, hearts, and pentagons">
+      <h3>+5 Bonus Multi-Shape YOLO11n Evaluation</h3>
+      <p id="yolo-summary" class="hint"></p>
+      <img class="chart" src="model_bundle/yolo_detections.png" alt="YOLO11n multi-shape detections on held-out real sheet and free-form page">
     </section>
+
     <footer>
-      <a href="https://github.com/abbasovhasan/hand-drawn-shape-recognition">Project source and local Streamlit demo</a>
+      <a href="https://github.com/abbasovhasan/hand-drawn-shape-recognition">Project source &amp; local Streamlit app (with Gemini Free STT, Grad-CAM &amp; HEIC support)</a>
     </footer>
   </main>
 </body>

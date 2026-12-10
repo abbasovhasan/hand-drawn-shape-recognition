@@ -1,0 +1,233 @@
+{
+  "real_test_total": 48,
+  "real_test_accepted": 47,
+  "real_test_retention": 0.9791666666666666,
+  "real_test_accepted_and_correct": 47,
+  "real_test_per_class": {
+    "circle": {
+      "total": 12,
+      "accepted": 11,
+      "correct": 11
+    },
+    "square": {
+      "total": 12,
+      "accepted": 12,
+      "correct": 12
+    },
+    "triangle": {
+      "total": 12,
+      "accepted": 12,
+      "correct": 12
+    },
+    "plus": {
+      "total": 12,
+      "accepted": 12,
+      "correct": 12
+    }
+  },
+  "synthetic_known_retention": 0.925,
+  "ood_total": 440,
+  "ood_rejected": 434,
+  "ood_rejection_rate": 0.9863636363636363,
+  "trapezoid_rejection_rate": 0.95,
+  "right_trapezoid_rejection_rate": 1.0,
+  "ood_by_kind": {
+    "trapezoid": {
+      "rejected": 19,
+      "total": 20,
+      "rejection_rate": 0.95,
+      "raw_cnn_guesses": {
+        "circle": 9,
+        "triangle": 6,
+        "square": 5
+      }
+    },
+    "right_trapezoid": {
+      "rejected": 20,
+      "total": 20,
+      "rejection_rate": 1.0,
+      "raw_cnn_guesses": {
+        "square": 11,
+        "triangle": 7,
+        "circle": 2
+      }
+    },
+    "parallelogram": {
+      "rejected": 19,
+      "total": 20,
+      "rejection_rate": 0.95,
+      "raw_cnn_guesses": {
+        "circle": 12,
+        "square": 7,
+        "plus": 1
+      }
+    },
+    "rhombus": {
+      "rejected": 20,
+      "total": 20,
+      "rejection_rate": 1.0,
+      "raw_cnn_guesses": {
+        "plus": 19,
+        "triangle": 1
+      }
+    },
+    "long_rectangle": {
+      "rejected": 20,
+      "total": 20,
+      "rejection_rate": 1.0,
+      "raw_cnn_guesses": {
+        "plus": 5,
+        "circle": 12,
+        "triangle": 3
+      }
+    },
+    "pentagon": {
+      "rejected": 20,
+      "total": 20,
+      "rejection_rate": 1.0,
+      "raw_cnn_guesses": {
+        "circle": 20
+      }
+    },
+    "hexagon": {
+      "rejected": 20,
+      "total": 20,
+      "rejection_rate": 1.0,
+      "raw_cnn_guesses": {
+        "circle": 20
+      }
+    },
+    "star": {
+      "rejected": 20,
+      "total": 20,
+      "rejection_rate": 1.0,
+      "raw_cnn_guesses": {
+        "triangle": 20
+      }
+    },
+    "heart": {
+      "rejected": 20,
+      "total": 20,
+      "rejection_rate": 1.0,
+      "raw_cnn_guesses": {
+        "circle": 20
+      }
+    },
+    "arrow": {
+      "rejected": 20,
+      "total": 20,
+      "rejection_rate": 1.0,
+      "raw_cnn_guesses": {
+        "circle": 11,
+        "plus": 8,
+        "triangle": 1
+      }
+    },
+    "crescent": {
+      "rejected": 20,
+      "total": 20,
+      "rejection_rate": 1.0,
+      "raw_cnn_guesses": {
+        "circle": 14,
+        "triangle": 6
+      }
+    },
+    "semicircle": {
+      "rejected": 20,
+      "total": 20,
+      "rejection_rate": 1.0,
+      "raw_cnn_guesses": {
+        "circle": 18,
+        "triangle": 2
+      }
+    },
+    "zigzag": {
+      "rejected": 18,
+      "total": 20,
+      "rejection_rate": 0.9,
+      "raw_cnn_guesses": {
+        "triangle": 15,
+        "plus": 5
+      }
+    },
+    "spiral": {
+      "rejected": 20,
+      "total": 20,
+      "rejection_rate": 1.0,
+      "raw_cnn_guesses": {
+        "triangle": 20
+      }
+    },
+    "scribble": {
+      "rejected": 18,
+      "total": 20,
+      "rejection_rate": 0.9,
+      "raw_cnn_guesses": {
+        "triangle": 5,
+        "plus": 14,
+        "circle": 1
+      }
+    },
+    "t_shape": {
+      "rejected": 20,
+      "total": 20,
+      "rejection_rate": 1.0,
+      "raw_cnn_guesses": {
+        "triangle": 5,
+        "plus": 15
+      }
+    },
+    "l_shape": {
+      "rejected": 20,
+      "total": 20,
+      "rejection_rate": 1.0,
+      "raw_cnn_guesses": {
+        "square": 15,
+        "triangle": 5
+      }
+    },
+    "figure_eight": {
+      "rejected": 20,
+      "total": 20,
+      "rejection_rate": 1.0,
+      "raw_cnn_guesses": {
+        "triangle": 17,
+        "plus": 3
+      }
+    },
+    "flat_ellipse": {
+      "rejected": 20,
+      "total": 20,
+      "rejection_rate": 1.0,
+      "raw_cnn_guesses": {
+        "plus": 20
+      }
+    },
+    "open_square": {
+      "rejected": 20,
+      "total": 20,
+      "rejection_rate": 1.0,
+      "raw_cnn_guesses": {
+        "square": 18,
+        "circle": 2
+      }
+    },
+    "house": {
+      "rejected": 20,
+      "total": 20,
+      "rejection_rate": 1.0,
+      "raw_cnn_guesses": {
+        "circle": 19,
+        "triangle": 1
+      }
+    },
+    "asterisk": {
+      "rejected": 20,
+      "total": 20,
+      "rejection_rate": 1.0,
+      "raw_cnn_guesses": {
+        "plus": 20
+      }
+    }
+  }
+}

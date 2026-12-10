@@ -1,8 +1,19 @@
-"""Streamlit website for the hand-drawn shape experiment."""
+"""Shape Lab — Interactive Streamlit web application for hand-drawn shape recognition.
+
+Features:
+- Side-by-side comparison of Real-only CNN vs. cVAE-augmented CNN (CPU ONNX Runtime)
+- Hybrid 3-signal Unknown-Shape (OOD) Guard rejecting trapezoids (trapesiya) & unseen shapes
+- Exact analytical Grad-CAM explainability overlays for both CNNs
+- +5 Bonus YOLO11n Multi-Shape Object Detector (ONNX Runtime, multi-shape canvas / photo / webcam)
+- Live cVAE Studio (PCA style sliders + smooth class morphing via ONNX decoder) + curated gallery
+- Free-tier Gemini STT (English & Azerbaijani) with automatic offline Whisper Tiny fallback
+- Live Webcam capture, photo upload (JPG/PNG/HEIC), interactive drawing canvas
+"""
 
 from __future__ import annotations
 
 import base64
+from collections import Counter
 from dataclasses import dataclass
 import hashlib
 from html import escape
@@ -10,22 +21,36 @@ import json
 import os
 from pathlib import Path
 
+from PIL import Image
 import streamlit as st
 
 from shape_lab import LABELS, LABEL_NAMES
+from shape_lab.detector import MultiShapeDetector
 from shape_lab.inference import ModelPair, Prediction
-from shape_lab.preprocess import ImageInputError, PreparedShape, prepare_shape
-from shape_lab.voice import load_voice_model, parse_command, transcribe, validate_audio
+from shape_lab.ood import OODResult
+from shape_lab.preprocess import ImageInputError, PreparedShape, prepare_shape, read_image
+from shape_lab.voice import load_voice_model, transcribe_with_fallback, validate_audio
 
 ROOT = Path(__file__).resolve().parent
 ASSETS = Path(os.environ.get("SHAPE_ASSET_DIR", ROOT / "demo_assets"))
 BUNDLE = ASSETS / "model_bundle"
 SOURCE = ROOT / "shape_lab"
 ARM_NAMES = {"real_only": "Real only", "augmented": "With cVAE samples"}
-SECTIONS = ("Try a shape", "Generated gallery", "Experiment")
+SECTIONS = (
+    "Try a shape",
+    "Multi-shape detector (YOLO)",
+    "Generated gallery & Live cVAE",
+    "Experiment & Ablation",
+)
 CANVAS_HTML = """
 <div class="pad">
   <canvas width="360" height="360" aria-label="Drawing area"></canvas>
+  <button type="button">Clear drawing</button>
+</div>
+"""
+WIDE_CANVAS_HTML = """
+<div class="pad">
+  <canvas width="560" height="360" aria-label="Multi-shape drawing area"></canvas>
   <button type="button">Clear drawing</button>
 </div>
 """
@@ -37,6 +62,7 @@ button {font:inherit; font-size:.87rem; font-weight:600; border:1px solid #c3d2e
         background:#fff; color:#213a62; padding:.4rem .75rem; cursor:pointer;}
 button:hover {background:#e2ecfe;}
 """
+WIDE_CANVAS_CSS = CANVAS_CSS.replace("width:min(100%,18rem); height:auto; aspect-ratio:1;", "width:100%; height:auto; aspect-ratio:560/360;")
 
 
 @dataclass(frozen=True)
@@ -44,11 +70,19 @@ class Analysis:
     digest: str
     image: PreparedShape
     predictions: dict[str, Prediction]
+    ood: OODResult
 
 
 @st.cache_resource
 def load_models(path: Path, revision: int) -> ModelPair:
     return ModelPair(path)
+
+
+@st.cache_resource
+def load_detector(path: Path, revision: int) -> MultiShapeDetector | None:
+    if not path.is_file():
+        return None
+    return MultiShapeDetector(path)
 
 
 @st.cache_resource
@@ -64,14 +98,15 @@ def canvas_component():
     )
 
 
-def _canvas() -> bytes | None:
-    result = canvas_component()(
-        key="shape_sketch", default={"png": None}, data={"png": st.session_state.get("last_sketch")},
-        on_png_change=lambda: None,
+@st.cache_resource
+def wide_canvas_component():
+    return st.components.v2.component(
+        "multi_shape_drawing_canvas", html=WIDE_CANVAS_HTML, css=WIDE_CANVAS_CSS,
+        js=(SOURCE / "canvas.js").read_text(encoding="utf-8"),
     )
-    if result.png is not None:
-        st.session_state.last_sketch = result.png
-    png = st.session_state.get("last_sketch")
+
+
+def _decode_canvas(png: str | None) -> bytes | None:
     if not png or not png.startswith("data:image/png;base64,"):
         return None
     try:
@@ -80,14 +115,69 @@ def _canvas() -> bytes | None:
         return None
 
 
+def _canvas(key: str = "shape_sketch", state_key: str = "last_sketch", wide: bool = False) -> bytes | None:
+    comp = wide_canvas_component() if wide else canvas_component()
+    result = comp(
+        key=key, default={"png": None}, data={"png": st.session_state.get(state_key)},
+        on_png_change=lambda: None,
+    )
+    if result.png is not None:
+        st.session_state[state_key] = result.png
+    return _decode_canvas(st.session_state.get(state_key))
+
+
+def _default_gemini_key() -> str:
+    env_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if env_key:
+        return env_key
+    try:
+        return str(st.secrets.get("GEMINI_API_KEY", "")).strip()
+    except Exception:
+        return ""
+
+
+def _sidebar_settings() -> tuple[str, bool, bool]:
+    with st.sidebar:
+        st.markdown("### Shape Lab Settings")
+        ood_enabled = st.toggle(
+            "Unknown-shape (OOD) guard",
+            value=True,
+            help="Rejects trapezoids (trapesiya), stars, hearts, and random scribbles instead of forcing one of the 4 classes.",
+        )
+        show_cam = st.toggle(
+            "Show Grad-CAM heatmaps",
+            value=True,
+            help="Overlays exact analytical Class Activation Maps showing which strokes drove each CNN.",
+        )
+        st.divider()
+        st.markdown("#### Voice STT (Free)")
+        st.caption(
+            "Use Google AI Studio's free-tier Gemini API (English & Azerbaijani) "
+            "or leave empty for 100% offline Whisper Tiny."
+        )
+        preset = _default_gemini_key()
+        api_key = st.text_input(
+            "Gemini API key (optional, free tier)",
+            value=preset,
+            type="password",
+            placeholder="AIza... (from aistudio.google.com)",
+        )
+        st.divider()
+        st.caption(
+            "Author: **Hasan Abbasov** · Introduction to Deep Learning (Option 2 + Bonus YOLO). "
+            "Trained on 320 reviewed sheet-grouped crops from 58 hand-drawn A4 grids."
+        )
+    return api_key.strip(), ood_enabled, show_cam
+
+
 def _hero() -> None:
     st.html("<style>" + (SOURCE / "style.css").read_text(encoding="utf-8") + "</style>")
     st.html("""
     <header class="shape-hero">
       <div>
-        <div class="shape-brand">Shape Lab</div>
+        <div class="shape-brand">Shape Lab · Hasan Abbasov</div>
         <h1>Hand-drawn shape recognition</h1>
-        <p>Upload a photo or draw a shape to compare two CNNs trained with different data.</p>
+        <p>Compare Real-only vs. cVAE-augmented CNNs, guard against unknown shapes, inspect Grad-CAM, generate live cVAE shapes, and detect multiple shapes with YOLO11n.</p>
       </div>
       <div class="shape-tiles" aria-hidden="true">
         <div class="shape-tile circle"><i></i></div><div class="shape-tile"><i></i></div>
@@ -98,14 +188,18 @@ def _hero() -> None:
 
 
 def _image_input() -> tuple[bytes | None, str]:
-    mode = st.radio("Input method", ["Example", "Upload photo", "Draw a shape"], horizontal=True)
+    mode = st.radio("Input method", ["Example", "Draw a shape", "Upload photo", "Webcam"], horizontal=True)
     if mode == "Draw a shape":
-        st.caption("Draw one circle, square, triangle, or plus with your mouse or finger.")
+        st.caption("Draw one circle, square, triangle, or plus — or try a trapezoid / star to test the Unknown-Shape Guard.")
         return _canvas(), mode
     if mode == "Upload photo":
-        st.caption("Frame one complete shape. Dark ink and a little space around it work best.")
+        st.caption("Frame one complete shape. Dark ink on light paper works best (JPG, PNG, HEIC).")
         upload = st.file_uploader("Shape photo", type=["jpg", "jpeg", "png", "heic", "heif"], max_upload_size=16)
         return upload.getvalue() if upload is not None else None, mode
+    if mode == "Webcam":
+        st.caption("Hold a hand-drawn shape up to the camera on plain light paper.")
+        snap = st.camera_input("Capture one shape")
+        return snap.getvalue() if snap is not None else None, mode
     label = st.selectbox("Example shape", LABELS, format_func=LABEL_NAMES.get)
     path = ASSETS / "examples" / f"{label}.png"
     if not path.is_file():
@@ -115,36 +209,67 @@ def _image_input() -> tuple[bytes | None, str]:
     return path.read_bytes(), mode
 
 
-def _listen() -> tuple[str, str | None] | None:
-    with st.expander("Voice commands", expanded=False):
-        st.caption("Try “analyze drawing”, “compare models”, or “show triangles”.")
-        recording = st.audio_input("Record one English command", sample_rate=16000)
+def _listen(gemini_key: str) -> tuple[str, str | None] | None:
+    with st.expander("Voice commands (Gemini Free STT / Offline Whisper)", expanded=False):
+        engine_label = st.radio(
+            "Speech engine",
+            ["Auto (Gemini if key set, else Whisper)", "Gemini Free STT (EN / AZ)", "Whisper Tiny (Offline EN)"],
+            horizontal=True,
+        )
+        engine = "auto" if engine_label.startswith("Auto") else ("gemini" if engine_label.startswith("Gemini") else "whisper")
+        st.caption(
+            "English: “analyze drawing”, “show triangles”, “detect multiple shapes”, “generate circle”. "
+            "Azerbaijani (Gemini): “şəkli yoxla”, “üçbucaqları göstər”, “bütün fiqurları tap”."
+        )
+        recording = st.audio_input("Record one voice command", sample_rate=16000)
         if st.button("Transcribe and run", disabled=recording is None) and recording is not None:
             try:
                 voice_bytes = recording.getvalue()
                 validate_audio(voice_bytes)
-                with st.spinner("Transcribing with Whisper Tiny…"):
-                    text = transcribe(voice_bytes, get_voice_model())
-                st.session_state.last_transcript = text
-                command = parse_command(text)
-                if command is not None:
-                    st.write("Heard", text)
-                    return command
-                st.info("Try one of the commands above, or use the controls.")
+                spinner = "Transcribing with Gemini Free STT…" if (engine != "whisper" and gemini_key) else "Transcribing offline with Whisper Tiny…"
+                with st.spinner(spinner):
+                    result = transcribe_with_fallback(
+                        voice_bytes,
+                        engine=engine,
+                        api_key=gemini_key,
+                        whisper_loader=get_voice_model,
+                    )
+                st.session_state.last_transcript = f"{result.transcript} ({result.engine})"
+                if result.note:
+                    st.info(result.note)
+                if result.command is not None:
+                    st.success(f"Heard “{result.transcript}” via {result.engine}")
+                    return result.command
+                st.info(f"Heard “{result.transcript}” — try one of the commands above, or use the controls.")
             except ValueError as error:
                 st.info(str(error))
             except (OSError, RuntimeError, ImportError):
-                st.info("Voice is unavailable on this device. Use the upload, drawing, or gallery controls.")
+                st.info("Voice is unavailable on this device. Use the upload, drawing, webcam, or gallery controls.")
         if st.session_state.get("last_transcript"):
-            st.caption(f"Heard “{st.session_state.last_transcript}”")
+            st.caption(f"Last transcript: {st.session_state['last_transcript']}")
     return None
 
 
-def _prediction_cards(analysis: Analysis) -> None:
+def _prediction_cards(analysis: Analysis, ood_enabled: bool) -> None:
     predictions = analysis.predictions
+    ood = analysis.ood
+    if ood_enabled and not ood.known:
+        st.html(f'<div class="shape-status unknown">⚠ {escape(ood.headline)}</div>')
+        items = "".join(f"<li>{escape(reason)}</li>" for reason in ood.reasons)
+        st.html(f'<ul class="ood-reasons">{items}</ul>')
+        with st.expander("Inspect raw 4-class CNN probabilities & OOD diagnostics", expanded=False):
+            _render_raw_scores(predictions, ood)
+        return
+
     disagree = predictions["real_only"].label != predictions["augmented"].label
     state = "Predicted labels differ" if disagree else "Both models predict the same shape"
-    st.html(f'<div class="shape-status{" disagree" if disagree else ""}">{state}</div>')
+    if ood_enabled:
+        state += " · Passed Unknown-Shape Guard"
+    st.html(f'<div class="shape-status{" disagree" if disagree else ""}">{escape(state)}</div>')
+    _render_raw_scores(predictions, ood)
+
+
+def _render_raw_scores(predictions: dict[str, Prediction], ood: OODResult) -> None:
     for column, (arm, result) in zip(st.columns(2), predictions.items()):
         with column:
             st.html(f"""
@@ -166,20 +291,55 @@ def _prediction_cards(analysis: Analysis) -> None:
       <tbody>{rows}</tbody>
     </table>
     """)
+    if ood.signals:
+        parts = []
+        if "reconstruction" in ood.signals:
+            s = ood.signals["reconstruction"]
+            parts.append(f"cVAE recon: {s['value']:.3f} (limit {s['threshold']:.3f})")
+        if "feature_distance" in ood.signals:
+            s = ood.signals["feature_distance"]
+            parts.append(f"CNN feature dist: {s['value']:.2f} (limit {s['threshold']:.2f})")
+        if parts:
+            st.caption("OOD signals — " + " · ".join(parts))
 
 
-def _play(models: ModelPair) -> None:
+def _route_voice_command(command: tuple[str, str | None] | None) -> bool:
+    if not command:
+        return False
+    action, target = command
+    if action == "analyze":
+        return True
+    if action == "gallery":
+        st.session_state.pending_section = SECTIONS[2]
+        st.session_state.pending_gallery_mode = "Curated gallery"
+        if target in LABELS:
+            st.session_state.pending_gallery_class = target
+        st.rerun()
+    elif action == "generate":
+        st.session_state.pending_section = SECTIONS[2]
+        st.session_state.pending_gallery_mode = "Live cVAE Studio"
+        if target in LABELS:
+            st.session_state.pending_live_class = target
+        st.rerun()
+    elif action == "detect":
+        st.session_state.pending_section = SECTIONS[1]
+        st.rerun()
+    elif action == "experiment":
+        st.session_state.pending_section = SECTIONS[3]
+        st.rerun()
+    return False
+
+
+def _play(models: ModelPair, gemini_key: str, ood_enabled: bool, show_cam: bool) -> None:
     left, right = st.columns([0.95, 1.05], gap="medium")
     with left:
         with st.container(border=True):
             st.subheader("Input")
             image, mode = _image_input()
             click = st.button("Analyze shape", type="primary", width="stretch")
-            command = _listen()
-    if command and command[0] == "gallery":
-        st.session_state.pending_gallery = command[1]
-        st.rerun()
-    analyze = click or bool(command and command[0] == "analyze")
+            command = _listen(gemini_key)
+    voice_analyze = _route_voice_command(command)
+    analyze = click or voice_analyze or (mode == "Webcam" and image is not None)
     with right:
         with st.container(border=True):
             st.subheader("Model comparison")
@@ -189,24 +349,183 @@ def _play(models: ModelPair) -> None:
             if analyze or (mode == "Example" and image and result is None):
                 try:
                     if image is None:
-                        raise ImageInputError("Upload a photo or finish a shape on the canvas first.")
+                        raise ImageInputError("Upload a photo, capture via webcam, or draw a shape first.")
                     crop = prepare_shape(image)
-                    result = Analysis(digest, crop, models.predict(crop))
+                    preds = models.predict(crop)
+                    ood = models.assess_ood(crop, preds)
+                    result = Analysis(digest, crop, preds, ood)
                     st.session_state.analysis = result
                 except ImageInputError as error:
                     st.warning(str(error))
             if result is None:
-                st.html('<div class="result-empty">Analyze a shape to see both predictions and the model crop.</div>')
+                st.html('<div class="result-empty">Analyze a shape to see both predictions, OOD check, and Grad-CAM heatmaps.</div>')
                 return
-            _prediction_cards(result)
-            a, b = st.columns(2)
-            a.image(result.image.original, caption="Original input", width=180)
-            b.image(result.image.display_crop(), caption="32 × 32 model crop", width=180)
+            _prediction_cards(result, ood_enabled)
+            cols = st.columns(4 if show_cam else 2)
+            cols[0].image(result.image.original, caption="Original input", width="stretch")
+            cols[1].image(result.image.display_crop(), caption="32 × 32 model crop", width="stretch")
+            if show_cam:
+                cam_base = models.grad_cam(result.image, result.predictions, "real_only")
+                cam_aug = models.grad_cam(result.image, result.predictions, "augmented")
+                if cam_base is not None:
+                    cols[2].image(cam_base, caption="Grad-CAM (Real only)", width="stretch")
+                if cam_aug is not None:
+                    cols[3].image(cam_aug, caption="Grad-CAM (With cVAE)", width="stretch")
+
+
+def _multi_shape_detector(models: ModelPair) -> None:
+    st.subheader("Multi-Shape Object Detector (YOLO11n · +5 Bonus)")
+    st.caption(
+        "Detects, locates, and counts multiple hand-drawn shapes in a single photograph, webcam snapshot, "
+        "or wide canvas drawing using an exported ONNX YOLO11n model (COCO-pretrained Ultralytics backbone, "
+        "fine-tuned on sheet-grouped A4 sheets + train-only free-form pages)."
+    )
+    yolo_info = models.metadata.get("extras", {}).get("yolo")
+    if not yolo_info:
+        st.warning("YOLO model weights are not bundled yet.")
+        return
+    yolo_path = BUNDLE / yolo_info["file"]
+    detector = load_detector(yolo_path, yolo_path.stat().st_mtime_ns if yolo_path.is_file() else 0)
+    if detector is None:
+        st.error("Could not load yolo_shapes.onnx.")
+        return
+
+    left, right = st.columns([0.95, 1.05], gap="medium")
+    with left:
+        with st.container(border=True):
+            mode = st.radio(
+                "Multi-shape input",
+                ["Example page", "Draw multiple shapes", "Upload multi-shape photo", "Webcam"],
+                horizontal=True,
+                key="yolo_mode",
+            )
+            conf = st.slider("Detection confidence threshold", 0.15, 0.85, 0.35, 0.05)
+            raw_bytes: bytes | None = None
+            if mode == "Example page":
+                ex = ASSETS / "examples" / "multi_shape_example.jpg"
+                if ex.is_file():
+                    raw_bytes = ex.read_bytes()
+                    st.image(str(ex), caption="Held-out free-form multi-shape example", width="stretch")
+                else:
+                    st.info("No multi-shape example file found; upload a photo or draw multiple shapes.")
+            elif mode == "Draw multiple shapes":
+                st.caption("Draw 2–6 shapes anywhere on the canvas (circles, squares, triangles, plus signs).")
+                raw_bytes = _canvas(key="multi_sketch", state_key="last_multi_sketch", wide=True)
+            elif mode == "Upload multi-shape photo":
+                up = st.file_uploader(
+                    "Multi-shape photo (JPG, PNG, HEIC)",
+                    type=["jpg", "jpeg", "png", "heic", "heif"],
+                    max_upload_size=16,
+                    key="yolo_upload",
+                )
+                raw_bytes = up.getvalue() if up is not None else None
+            else:
+                snap = st.camera_input("Hold a multi-shape page up to the camera", key="yolo_cam")
+                raw_bytes = snap.getvalue() if snap is not None else None
+            run_det = st.button("Detect all shapes", type="primary", width="stretch")
+
+    with right:
+        with st.container(border=True):
+            st.subheader("Detections & shape tally")
+            if raw_bytes is None:
+                st.html('<div class="result-empty">Choose an example, draw multiple shapes, or upload a photo to run YOLO11n.</div>')
+            elif run_det or mode in ("Example page", "Webcam"):
+                try:
+                    pil_img = read_image(raw_bytes)
+                    dets = detector.detect(pil_img, conf=conf)
+                    annotated = detector.draw(pil_img, dets)
+                    counts = Counter(d.label for d in dets)
+                    badges = "".join(
+                        f'<span class="count-badge">{LABEL_NAMES[lbl]}: {counts[lbl]}</span>'
+                        for lbl in LABELS
+                    )
+                    st.html(f'<div class="badge-row"><span class="count-badge">Total: {len(dets)}</span>{badges}</div>')
+                    st.image(annotated, caption=f"{len(dets)} shape(s) detected (conf ≥ {conf:.2f})", width="stretch")
+                    if dets:
+                        st.dataframe(
+                            [{"#": i + 1, "Shape": LABEL_NAMES[d.label], "Confidence": f"{d.confidence:.1%}",
+                              "Box (x1, y1, x2, y2)": f"({d.box[0]:.0f}, {d.box[1]:.0f}, {d.box[2]:.0f}, {d.box[3]:.0f})"}
+                             for i, d in enumerate(dets)],
+                            hide_index=True,
+                        )
+                except ImageInputError as err:
+                    st.warning(str(err))
+
+    metrics_path = BUNDLE / yolo_info.get("metrics", "yolo_metrics.json")
+    if metrics_path.is_file():
+        ym = json.loads(metrics_path.read_text(encoding="utf-8"))
+        with st.expander("Held-out YOLO11n evaluation metrics (mAP)"):
+            c1, c2, c3, c4 = st.columns(4)
+            c1.metric("Real Sheets mAP@0.5", f"{ym['real_test_sheets']['map50']:.3f}")
+            c2.metric("Real Sheets mAP@0.5:0.95", f"{ym['real_test_sheets']['map50_95']:.3f}")
+            c3.metric("Free-form mAP@0.5", f"{ym['freeform_test_pages']['map50']:.3f}")
+            c4.metric("Free-form mAP@0.5:0.95", f"{ym['freeform_test_pages']['map50_95']:.3f}")
+            if (BUNDLE / "yolo_detections.png").is_file():
+                st.image(str(BUNDLE / "yolo_detections.png"), caption="Held-out real grid sheet & free-form test detections")
 
 
 def _gallery(models: ModelPair) -> None:
-    st.subheader("Generated symbols")
-    st.caption("The cVAE samples a new image for the selected class.")
+    st.subheader("Generated symbols & Live cVAE Studio")
+    modes = ["Live cVAE Studio", "Class Morphing", "Curated gallery"] if models.live_cvae else ["Curated gallery"]
+    if "pending_gallery_mode" in st.session_state and st.session_state["pending_gallery_mode"] in modes:
+        st.session_state["gallery_mode"] = st.session_state.pop("pending_gallery_mode")
+    sub = st.radio("View", modes, horizontal=True, key="gallery_mode")
+
+    if sub == "Live cVAE Studio" and models.live_cvae is not None:
+        if "pending_live_class" in st.session_state:
+            st.session_state["live_class"] = st.session_state.pop("pending_live_class")
+        left, right = st.columns([1.0, 1.0], gap="medium")
+        with left:
+            with st.container(border=True):
+                label = st.radio("Target shape class", LABELS, format_func=LABEL_NAMES.get, horizontal=True, key="live_class")
+                st.caption("Adjust the top 4 PCA latent style directions learned from the real training set, or sample random variations.")
+                s0 = st.slider("Style axis 1 (primary variation)", -2.5, 2.5, 0.0, 0.1, key="pca_0")
+                s1 = st.slider("Style axis 2 (slant / aspect)", -2.5, 2.5, 0.0, 0.1, key="pca_1")
+                s2 = st.slider("Style axis 3 (stroke / fullness)", -2.5, 2.5, 0.0, 0.1, key="pca_2")
+                s3 = st.slider("Style axis 4 (fine detail)", -2.5, 2.5, 0.0, 0.1, key="pca_3")
+                c_a, c_b = st.columns(2)
+                noise = c_a.slider("Randomness", 0.0, 1.2, 0.0, 0.1, key="live_noise")
+                if c_b.button("Resample random seed", width="stretch"):
+                    st.session_state["live_seed"] = st.session_state.get("live_seed", 0) + 1
+                    if noise == 0.0:
+                        st.session_state["live_seed_noise"] = 0.65
+        seed = st.session_state.get("live_seed", 0)
+        eff_noise = max(noise, st.session_state.get("live_seed_noise", 0.0)) if seed > 0 and noise == 0.0 else noise
+        display, crop = models.live_cvae.sample(label, [s0, s1, s2, s3], seed=seed, noise=eff_noise)
+        live_shape = PreparedShape(display.convert("RGB"), crop, None)
+        preds = models.predict(live_shape)
+        with right:
+            with st.container(border=True):
+                st.image(display, width=256, caption=f"Live ONNX cVAE output — {LABEL_NAMES[label]}")
+                st.markdown("**Live CNN verification on this generated sample**")
+                for arm in ModelPair.arms:
+                    p = preds[arm]
+                    st.caption(f"{ARM_NAMES[arm]}: **{LABEL_NAMES[p.label]}** ({p.confidence:.1%})")
+        return
+
+    if sub == "Class Morphing" and models.live_cvae is not None:
+        left, right = st.columns([1.0, 1.0], gap="medium")
+        with left:
+            with st.container(border=True):
+                c1, c2 = st.columns(2)
+                cls_a = c1.selectbox("Start shape (α = 0)", LABELS, index=0, format_func=LABEL_NAMES.get)
+                cls_b = c2.selectbox("End shape (α = 1)", LABELS, index=1, format_func=LABEL_NAMES.get)
+                alpha = st.slider("Morph interpolation (α)", 0.0, 1.0, 0.5, 0.05)
+                morph_seed = st.number_input("Latent style seed", min_value=0, max_value=999, value=0, step=1)
+        display, crop = models.live_cvae.morph(cls_a, cls_b, alpha, seed=int(morph_seed))
+        preds = models.predict(PreparedShape(display.convert("RGB"), crop, None))
+        with right:
+            with st.container(border=True):
+                st.image(display, width=256, caption=f"{LABEL_NAMES[cls_a]} ({1 - alpha:.0%}) → {LABEL_NAMES[cls_b]} ({alpha:.0%})")
+                st.caption(
+                    f"Real-only CNN: **{LABEL_NAMES[preds['real_only'].label]}** ({preds['real_only'].confidence:.1%}) · "
+                    f"Augmented CNN: **{LABEL_NAMES[preds['augmented'].label]}** ({preds['augmented'].confidence:.1%})"
+                )
+        return
+
+    st.caption("Reviewed synthetic training samples produced by the conditional variational autoencoder.")
+    if "pending_gallery_class" in st.session_state:
+        st.session_state["gallery_class"] = st.session_state.pop("pending_gallery_class")
     label = st.radio("Shape class", LABELS, format_func=LABEL_NAMES.get, horizontal=True, key="gallery_class")
     files = models.metadata["gallery"].get(label, [])
     if not files:
@@ -220,23 +539,75 @@ def _gallery(models: ModelPair) -> None:
 
 
 def _experiment(models: ModelPair) -> None:
-    st.subheader("Does synthetic data help?")
-    st.write("Both classifiers use the same architecture and validation rule. The second also sees cVAE samples.")
+    st.subheader("Does synthetic cVAE data help? — Experiment & Option 4 Ablation")
+    st.write("Both classifiers share the exact same 3-block CNN architecture, optimizer budget (400 updates), augmentations, and validation checkpointing on the sheet-grouped split (224 train / 48 val / 48 test).")
     metrics = json.loads((BUNDLE / "metrics.json").read_text(encoding="utf-8"))
-    result = metrics["by_seed"][str(models.metadata["seed"])]
-    st.markdown(f"**{escape(metrics['evaluation_label'])}** · {metrics['test_size']} images")
+    seed = str(models.metadata["seed"])
+    result = metrics["by_seed"][seed]
+    means = metrics["mean"]
+    st.markdown(f"**Held-out physical-sheet test** · {metrics['test_size']} real crops · 3 paired seeds (42, 43, 44)")
     left, right = st.columns(2)
     for column, arm in zip((left, right), ModelPair.arms):
         with column:
             with st.container(border=True):
                 st.markdown(f"**{ARM_NAMES[arm]}**")
-                accuracy, macro = st.columns(2)
-                accuracy.metric("Accuracy", f'{result[arm]["accuracy"]:.1%}')
-                macro.metric("Macro F1", f'{result[arm]["macro_f1"]:.3f}')
-    paired = metrics["paired"][str(models.metadata["seed"])]
-    st.caption(f"The augmented model corrected {paired['fixed']} predictions and introduced {paired['regressed']} errors.")
-    st.image(str(BUNDLE / "confusion_matrices.png"), caption="Counts on the shared held-out split")
-    with st.expander("Training curves and class scores"):
+                c1, c2, c3 = st.columns(3)
+                c1.metric("3-Seed Mean F1", f"{means[arm]['macro_f1']:.3f}")
+                c2.metric(f"Seed {seed} Acc", f"{result[arm]['accuracy']:.1%}")
+                c3.metric(f"Seed {seed} F1", f"{result[arm]['macro_f1']:.3f}")
+    paired = metrics["paired"][seed]
+    st.caption(f"Demo seed {seed}: default 1× cVAE corrected {paired['fixed']} predictions and introduced {paired['regressed']} errors (narrow oval circles misclassified as triangles).")
+    st.image(str(BUNDLE / "confusion_matrices.png"), caption="Confusion matrices on the 48 held-out real crops")
+
+    # Option 4 Ablation Study
+    ablation_path = BUNDLE / "ablation_summary.json"
+    if ablation_path.is_file():
+        st.divider()
+        st.subheader("Option 4 Scientific Ablation: Synthetic Ratios & cVAE Sharpness Tuning")
+        ablation = json.loads(ablation_path.read_text(encoding="utf-8"))
+        st.write(
+            "Testing the narrow-circle hypothesis: lowering KL regularization (β = 0.0004) and adding Soft Dice stroke-overlap "
+            "loss sharpens generated strokes and lifts 3-seed mean Macro F1 from **0.957** (default cVAE) to **1.000** "
+            "(fixing even the real-only baseline's narrow-circle miss on seed 44)."
+        )
+        if (BUNDLE / "ablation_comparison.png").is_file():
+            st.image(str(BUNDLE / "ablation_comparison.png"), width="stretch")
+        if (BUNDLE / "ablation_samples.png").is_file():
+            st.image(str(BUNDLE / "ablation_samples.png"), width="stretch")
+        rows = []
+        for r in ablation["ratio_sweep"]:
+            rows.append({
+                "Experiment": "Ratio sweep (default cVAE)",
+                "Setting": f"{r['ratio']:.1f}× ({r['synthetic_per_class']}/class)",
+                "Mean Accuracy": f"{r['mean_accuracy']:.1%}",
+                "Mean Macro F1": f"{r['mean_macro_f1']:.3f} ± {r['std_macro_f1']:.3f}",
+                "Circle Recall": f"{r['mean_circle_recall']:.1%}",
+            })
+        for v in ablation["cvae_variants"][2:]:
+            rows.append({
+                "Experiment": "cVAE loss / diversity",
+                "Setting": v["description"],
+                "Mean Accuracy": f"{v['mean_accuracy']:.1%}",
+                "Mean Macro F1": f"{v['mean_macro_f1']:.3f} ± {v['std_macro_f1']:.3f}",
+                "Circle Recall": f"{v['mean_circle_recall']:.1%}",
+            })
+        st.dataframe(rows, hide_index=True)
+
+    # OOD Benchmark
+    ood_path = BUNDLE / "ood_benchmark.json"
+    if ood_path.is_file():
+        st.divider()
+        st.subheader("Hybrid Unknown-Shape (OOD) Guard Benchmark")
+        ob = json.loads(ood_path.read_text(encoding="utf-8"))
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Real Test Retention", f"{ob['real_test_retention']:.1%}")
+        c2.metric("22-Class OOD Rejection", f"{ob['ood_rejection_rate']:.1%}")
+        c3.metric("Trapezoid Rejection", f"{ob['trapezoid_rejection_rate']:.1%}")
+        c4.metric("Right Trapezoid Rej.", f"{ob['right_trapezoid_rejection_rate']:.1%}")
+        if (BUNDLE / "ood_examples.png").is_file():
+            st.image(str(BUNDLE / "ood_examples.png"), width="stretch")
+
+    with st.expander("Training curves and per-class scores"):
         st.image(str(BUNDLE / "classifier_curves.png"))
         st.image(str(BUNDLE / "cvae_curves.png"))
         for arm in ModelPair.arms:
@@ -249,26 +620,24 @@ def _experiment(models: ModelPair) -> None:
 
 def main() -> None:
     st.set_page_config(page_title="Shape Lab", layout="wide")
+    gemini_key, ood_enabled, show_cam = _sidebar_settings()
     _hero()
     try:
         models = load_models(BUNDLE, (BUNDLE / "bundle.json").stat().st_mtime_ns)
-    except (FileNotFoundError, ValueError, KeyError):
-        st.error("The model bundle could not be loaded. Export the two classifiers and try again.")
+    except (FileNotFoundError, ValueError, KeyError) as err:
+        st.error(f"The model bundle could not be loaded ({err}). Export the classifiers and try again.")
         return
-    if models.metadata["kind"] == "preview":
-        st.info("Development preview. These models use procedural practice sketches. The course photo evaluation is pending.")
-    if models.metadata["kind"] == "grid-pilot":
-        st.info("Photo pilot. The models use crops from single-session grid photographs. Course photo eligibility is pending.")
-    if "pending_gallery" in st.session_state:
-        st.session_state.section = "Generated gallery"
-        st.session_state.gallery_class = st.session_state.pop("pending_gallery")
+    if "pending_section" in st.session_state:
+        st.session_state["section"] = st.session_state.pop("pending_section")
     section = st.radio("Project section", SECTIONS, key="section", horizontal=True, label_visibility="collapsed")
-    if section == "Generated gallery":
+    if section == SECTIONS[1]:
+        _multi_shape_detector(models)
+    elif section == SECTIONS[2]:
         _gallery(models)
-    elif section == "Experiment":
+    elif section == SECTIONS[3]:
         _experiment(models)
     else:
-        _play(models)
+        _play(models, gemini_key, ood_enabled, show_cam)
 
 
 if __name__ == "__main__":
