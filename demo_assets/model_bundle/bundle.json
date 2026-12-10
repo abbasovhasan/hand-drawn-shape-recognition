@@ -35,7 +35,7 @@
     "ablation": "ablation_summary.json",
     "yolo": {
       "file": "yolo_shapes.onnx",
-      "sha256": "d5bcd89e04fdf226aae04f24c4a89ac1d80a6542c3bc29c603bee5fb37a2222e",
+      "sha256": "e82740160b8ad552f9cc1f1873de0736d98a378bcee761b1136742dd8bc1eb62",
       "metrics": "yolo_metrics.json"
     }
   },

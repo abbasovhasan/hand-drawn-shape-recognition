@@ -188,6 +188,160 @@ def _compose_blank_pages(
     return written
 
 
+def _transform_symbol(
+    ink: np.ndarray,
+    side: int,
+    angle: float,
+    aspect_x: float = 1.0,
+    dilate_px: int = 0,
+) -> np.ndarray | None:
+    """Resize, optionally stretch/thicken, and rotate a real ink cutout."""
+    ih, iw = ink.shape
+    scale = side / max(ih, iw)
+    nw = max(18, int(round(iw * scale * aspect_x)))
+    nh = max(18, int(round(ih * scale)))
+    resized = cv2.resize(ink, (nw, nh), interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC)
+    if dilate_px > 0:
+        k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * dilate_px + 1, 2 * dilate_px + 1))
+        resized = cv2.dilate(resized, k)
+    pad = max(nw, nh) // 2 + 6
+    padded = cv2.copyMakeBorder(resized, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=0)
+    rot_m = cv2.getRotationMatrix2D((padded.shape[1] / 2, padded.shape[0] / 2), angle, 1.0)
+    rotated = cv2.warpAffine(padded, rot_m, (padded.shape[1], padded.shape[0]))
+    rx, ry, rw, rh = cv2.boundingRect((rotated > 25).astype(np.uint8))
+    if min(rw, rh) < 16:
+        return None
+    return rotated[ry:ry + rh, rx:rx + rw]
+
+
+def _compose_multiscale_nested_pages(
+    symbols: list[tuple[str, np.ndarray]],
+    out_images: Path,
+    out_labels: Path,
+    *,
+    prefix: str,
+    count: int,
+    seed: int,
+) -> int:
+    """Train-only multi-scale + nested-shape pages (giant circles/squares with inner shapes, wide canvases)."""
+    rng = np.random.default_rng(seed)
+    by_label = {lbl: [ink for l, ink in symbols if l == lbl] for lbl in LABELS}
+    outer_classes = ("circle", "square", "triangle")
+    written = 0
+    for idx in range(count):
+        # 60% wide drawing-pad aspect (like 560x360), 40% square/portrait
+        if rng.random() < 0.60:
+            W = int(rng.integers(560, 840))
+            H = int(rng.integers(360, 560))
+        else:
+            W = int(rng.integers(640, 860))
+            H = int(rng.integers(640, 900))
+        if rng.random() < 0.60:
+            canvas = np.full((H, W, 3), 255.0, dtype=np.float32)
+            ink_rgb = np.array([23.0, 37.0, 66.0])
+        else:
+            base = rng.uniform(212, 248)
+            yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+            grad = rng.uniform(-16, 16) * (xx / W - 0.5) + rng.uniform(-16, 16) * (yy / H - 0.5)
+            tint = rng.uniform(-5, 5, size=(1, 1, 3))
+            noise = rng.normal(0, rng.uniform(0.5, 2.0), (H, W, 1))
+            canvas = np.clip(base + grad[:, :, None] + tint + noise, 130, 255)
+            ink_rgb = rng.uniform(15, 70, size=3)
+
+        placed: list[tuple[int, float, float, float, float]] = []
+        boxes_px: list[tuple[int, int, int, int]] = []
+        min_dim = min(W, H)
+
+        def paste_patch(patch: np.ndarray, label: str, x0: int, y0: int, record_block: bool = True) -> None:
+            rh, rw = patch.shape
+            alpha = np.clip((patch.astype(np.float32) / 255.0) * float(rng.uniform(0.75, 1.0)), 0, 1)[:, :, None]
+            region = canvas[y0:y0 + rh, x0:x0 + rw]
+            canvas[y0:y0 + rh, x0:x0 + rw] = region * (1.0 - alpha) + ink_rgb * alpha
+            if record_block:
+                boxes_px.append((x0, y0, x0 + rw, y0 + rh))
+            bp = max(3.0, 0.04 * max(rw, rh))
+            bx0, by0 = max(0.0, x0 - bp), max(0.0, y0 - bp)
+            bx1, by1 = min(float(W), x0 + rw + bp), min(float(H), y0 + rh + bp)
+            placed.append((LABEL_TO_ID[label], (bx0 + bx1) / 2 / W, (by0 + by1) / 2 / H,
+                           (bx1 - bx0) / W, (by1 - by0) / H))
+
+        # 1. Place 1 (or occasionally 2) large/giant shapes, 75% with a nested inner shape!
+        n_large = 1 if rng.random() < 0.78 else 2
+        for _ in range(n_large * 6):
+            if len(boxes_px) >= n_large:
+                break
+            outer_lbl = outer_classes[int(rng.integers(0, len(outer_classes)))]
+            ink = by_label[outer_lbl][int(rng.integers(0, len(by_label[outer_lbl])))]
+            side = int(rng.uniform(0.38, 0.64) * min_dim)
+            aspect_x = float(rng.uniform(0.80, 1.38)) if outer_lbl == "circle" else float(rng.uniform(0.88, 1.15))
+            angle = float(rng.uniform(-45, 45)) if outer_lbl != "triangle" else float(rng.uniform(-35, 35))
+            dilate_px = int(rng.integers(0, 3))
+            patch = _transform_symbol(ink, side, angle, aspect_x=aspect_x, dilate_px=dilate_px)
+            if patch is None:
+                continue
+            rh, rw = patch.shape
+            if rw >= W - 28 or rh >= H - 28:
+                continue
+            x0 = int(rng.integers(14, W - rw - 14))
+            y0 = int(rng.integers(14, H - rh - 14))
+            margin = 12
+            if any(not (x0 + rw + margin < ox0 or ox1 + margin < x0 or y0 + rh + margin < oy0 or oy1 + margin < y0)
+                   for ox0, oy0, ox1, oy1 in boxes_px):
+                continue
+            paste_patch(patch, outer_lbl, x0, y0, record_block=True)
+
+            # Nest a smaller shape cleanly inside the large outer shape
+            if rng.random() < 0.78:
+                inner_lbl = LABELS[int(rng.integers(0, len(LABELS)))]
+                inner_ink = by_label[inner_lbl][int(rng.integers(0, len(by_label[inner_lbl])))]
+                inner_side = int(rng.uniform(0.24, 0.42) * min(rw, rh))
+                inner_angle = float(rng.uniform(-40, 40))
+                inner_patch = _transform_symbol(inner_ink, inner_side, inner_angle, dilate_px=int(rng.integers(0, 2)))
+                if inner_patch is not None:
+                    irh, irw = inner_patch.shape
+                    if irw < rw * 0.62 and irh < rh * 0.62:
+                        cx = x0 + rw // 2 + int(rng.integers(-max(1, rw // 12), max(2, rw // 12)))
+                        cy = y0 + rh // 2 + int(rng.integers(-max(1, rh // 12), max(2, rh // 12)))
+                        ix0 = max(x0 + 6, min(x0 + rw - irw - 6, cx - irw // 2))
+                        iy0 = max(y0 + 6, min(y0 + rh - irh - 6, cy - irh // 2))
+                        paste_patch(inner_patch, inner_lbl, ix0, iy0, record_block=False)
+
+        # 2. Fill remaining canvas space with 2-5 varied small/medium shapes (including rotated/tilted)
+        extra_target = len(boxes_px) + int(rng.integers(2, 6))
+        for _ in range(36):
+            if len(boxes_px) >= extra_target:
+                break
+            lbl, ink = symbols[int(rng.integers(0, len(symbols)))]
+            side = int(rng.uniform(0.14, 0.34) * min_dim)
+            angle = float(rng.uniform(-55, 55))
+            aspect_x = float(rng.uniform(0.82, 1.22)) if lbl == "circle" else 1.0
+            patch = _transform_symbol(ink, side, angle, aspect_x=aspect_x, dilate_px=int(rng.integers(0, 2)))
+            if patch is None:
+                continue
+            rh, rw = patch.shape
+            if rw >= W - 28 or rh >= H - 28:
+                continue
+            x0 = int(rng.integers(14, W - rw - 14))
+            y0 = int(rng.integers(14, H - rh - 14))
+            margin = 12
+            if any(not (x0 + rw + margin < ox0 or ox1 + margin < x0 or y0 + rh + margin < oy0 or oy1 + margin < y0)
+                   for ox0, oy0, ox1, oy1 in boxes_px):
+                continue
+            paste_patch(patch, lbl, x0, y0, record_block=True)
+
+        if not placed:
+            continue
+        img = Image.fromarray(np.clip(canvas, 0, 255).astype(np.uint8))
+        if rng.random() < 0.35:
+            img = img.filter(ImageFilter.GaussianBlur(float(rng.uniform(0.2, 0.7))))
+        stem = f"{prefix}_{idx + 1:03d}"
+        img.save(out_images / f"{stem}.jpg", quality=90)
+        lines = [f"{cid} {xc:.6f} {yc:.6f} {bw:.6f} {bh:.6f}" for cid, xc, yc, bw, bh in placed]
+        (out_labels / f"{stem}.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        written += 1
+    return written
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--photos", type=Path, default=ROOT / "data" / "drive-grids")
@@ -195,6 +349,7 @@ def main() -> None:
     parser.add_argument("--pilot", type=Path, default=ROOT / "data" / "grid-pilot")
     parser.add_argument("--output", type=Path, default=ROOT / "data" / "yolo-shapes")
     parser.add_argument("--synth-train", type=int, default=260)
+    parser.add_argument("--synth-multiscale", type=int, default=160)
     parser.add_argument("--synth-val", type=int, default=30)
     parser.add_argument("--synth-test", type=int, default=40)
     args = parser.parse_args()
@@ -277,6 +432,16 @@ def main() -> None:
             seed=seed,
         )
         stats[f"freeform_{target_dir}_images"] = n
+        if split == "train" and args.synth_multiscale > 0:
+            n_ms = _compose_multiscale_nested_pages(
+                symbols,
+                args.output / "images" / "train",
+                args.output / "labels" / "train",
+                prefix="multiscale_train",
+                count=args.synth_multiscale,
+                seed=202609,
+            )
+            stats["multiscale_nested_train_images"] = n_ms
 
     # Write data.yaml files (one for main val/real-test, one for freeform-test)
     yaml_text = (

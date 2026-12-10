@@ -10,7 +10,7 @@
     "plus"
   ],
   "onnx_file": "yolo_shapes.onnx",
-  "onnx_sha256": "d5bcd89e04fdf226aae04f24c4a89ac1d80a6542c3bc29c603bee5fb37a2222e",
+  "onnx_sha256": "e82740160b8ad552f9cc1f1873de0736d98a378bcee761b1136742dd8bc1eb62",
   "dataset": {
     "labels": [
       "circle",
@@ -77,6 +77,7 @@
       "freeform_test_freeform_images": 40,
       "freeform_train_images": 260,
       "freeform_val_images": 30,
+      "multiscale_nested_train_images": 160,
       "real_test_boxes": 80,
       "real_test_circle": 20,
       "real_test_images": 4,
@@ -99,8 +100,32 @@
   },
   "real_test_sheets": {
     "map50": 1.0,
-    "map50_95": 0.9758815503803128,
-    "precision": 0.9937675495990687,
+    "map50_95": 0.9547563425136953,
+    "precision": 0.9958065461097273,
+    "recall": 1.0,
+    "per_class": {
+      "circle": {
+        "ap50": 1.0,
+        "ap50_95": 0.9772552255225524
+      },
+      "square": {
+        "ap50": 1.0,
+        "ap50_95": 0.9362376237623762
+      },
+      "triangle": {
+        "ap50": 1.0,
+        "ap50_95": 0.9666502396846021
+      },
+      "plus": {
+        "ap50": 1.0,
+        "ap50_95": 0.9388822810852513
+      }
+    }
+  },
+  "freeform_test_pages": {
+    "map50": 1.0,
+    "map50_95": 0.9987446783407238,
+    "precision": 0.9987648268364486,
     "recall": 1.0,
     "per_class": {
       "circle": {
@@ -109,35 +134,11 @@
       },
       "square": {
         "ap50": 1.0,
-        "ap50_95": 0.9691526295486691
+        "ap50_95": 0.9949787133628953
       },
       "triangle": {
         "ap50": 1.0,
-        "ap50_95": 0.9723762376237624
-      },
-      "plus": {
-        "ap50": 1.0,
-        "ap50_95": 0.9619973343488194
-      }
-    }
-  },
-  "freeform_test_pages": {
-    "map50": 1.0,
-    "map50_95": 0.9905772084583002,
-    "precision": 0.998904045661144,
-    "recall": 1.0,
-    "per_class": {
-      "circle": {
-        "ap50": 1.0,
-        "ap50_95": 0.9966255809254395
-      },
-      "square": {
-        "ap50": 1.0,
-        "ap50_95": 0.977385113630918
-      },
-      "triangle": {
-        "ap50": 1.0,
-        "ap50_95": 0.9882981392768434
+        "ap50_95": 1.0
       },
       "plus": {
         "ap50": 1.0,
